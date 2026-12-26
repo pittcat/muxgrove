@@ -7,6 +7,18 @@ local function cmd(name, fn, opts)
     vim.api.nvim_create_user_command(name, fn, opts or {})
 end
 
+if vim.env.TMUX and vim.env.TMUX_PANE then
+    vim.api.nvim_create_autocmd("VimEnter", {
+        group = vim.api.nvim_create_augroup("MuxgroveRegisterRPC", { clear = true }),
+        once = true,
+        callback = function()
+            vim.defer_fn(function()
+                pcall(function() require("muxgrove.files").register_rpc() end)
+            end, 100)
+        end,
+    })
+end
+
 cmd("MuxGrove", function(args)
     local scope = (args and args.args == "global") and "global" or nil
     require("muxgrove").pick({ scope = scope })
@@ -50,5 +62,11 @@ end, { nargs = 1 })
 cmd("MuxGroveRemove", function(args)
     if args.args ~= "" then
         require("muxgrove").remove({ workspace_id = args.args })
+    end
+end, { nargs = 1 })
+
+cmd("MuxGroveDiff", function(args)
+    if args.args ~= "" then
+        require("muxgrove").diff_worktree({ workspace_id = args.args })
     end
 end, { nargs = 1 })

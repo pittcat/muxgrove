@@ -253,6 +253,22 @@ function M.actions(opts)
     end, { tag = "muxgrove:actions" })
 end
 
+function M.edit_in_worktree(opts, cb)
+    return require("muxgrove.files").open_in_worktree(opts, cb)
+end
+
+function M.diff_worktree(opts, cb)
+    return require("muxgrove.files").diff_with_worktree(opts, cb)
+end
+
+function M.statusline()
+    return require("muxgrove.status").line()
+end
+
+function M.refresh_status(opts, cb)
+    return require("muxgrove.status").refresh(opts, cb)
+end
+
 function M.check_health()
     return require("muxgrove.health").check()
 end

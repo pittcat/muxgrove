@@ -235,6 +235,7 @@ func DefaultHandlers() map[string]HandlerFunc {
 	registerLifecycleHandlers(m)
 	registerAgentHandlers(m)
 	registerEventHandlers(m)
+	registerEditorHandlers(m)
 	m["pick"] = handlePickCmd
 	m["popup"] = handlePickCmd
 	return m
