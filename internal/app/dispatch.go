@@ -235,6 +235,8 @@ func DefaultHandlers() map[string]HandlerFunc {
 	registerLifecycleHandlers(m)
 	registerAgentHandlers(m)
 	registerEventHandlers(m)
+	m["pick"] = handlePickCmd
+	m["popup"] = handlePickCmd
 	return m
 }
 
@@ -244,4 +246,41 @@ func commandNames(h map[string]HandlerFunc) []string {
 		names = append(names, k)
 	}
 	return names
+}
+
+// RunCommandInProcess invokes a CLI command handler directly in the current process
+// (used by Bubble Tea TUI so no subprocess or JSON reparse is needed).
+func RunCommandInProcess(ctx context.Context, cctx *cli.Context, args []string) (any, error) {
+	if len(args) == 0 {
+		return nil, cli.NewError(cli.CodeInvalidInput, "empty command", cli.ExitInvalid)
+	}
+	handlers := DefaultHandlers()
+	cmdName := args[0]
+	h, ok := handlers[cmdName]
+	if !ok {
+		return nil, cli.NewError(cli.CodeInvalidInput, "unknown command "+cmdName, cli.ExitInvalid)
+	}
+	inv := &Invocation{
+		Args: args[1:], Command: cmdName, Ctx: cctx, Service: &Service{},
+		Stdin: nil, Stdout: nil, Stderr: nil, Handlers: handlers,
+	}
+	res, _, err := h(ctx, inv)
+	return res, err
+}
+
+type PickRunner func(ctx context.Context, cctx *cli.Context, args []string) error
+
+var pickRunner PickRunner
+
+func SetPickRunner(fn PickRunner) { pickRunner = fn }
+
+func handlePickCmd(ctx context.Context, inv *Invocation) (any, []string, error) {
+	if pickRunner == nil {
+		return nil, nil, cli.NewError(cli.CodeInternal, "TUI runner is not linked", cli.ExitInternal)
+	}
+	err := pickRunner(ctx, inv.Ctx, inv.Args)
+	if err != nil {
+		return nil, nil, err
+	}
+	return map[string]any{"closed": true}, nil, nil
 }
