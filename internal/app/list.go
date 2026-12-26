@@ -256,7 +256,6 @@ func handleList(ctx context.Context, inv *Invocation) (any, []string, error) {
 		}
 	}
 
-
 	st, err := inv.Service.OpenStore(inv.Ctx)
 	if err != nil {
 		return nil, nil, err

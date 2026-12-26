@@ -126,7 +126,9 @@ func TestMultiAgentTargetChoiceAndExactSpecialChars(t *testing.T) {
 	if codeNone != cli.ExitConflict {
 		t.Fatalf("expected choice conflict for multi-agent without target, got %d", codeNone)
 	}
-	if len(rNone.Actions) < 2 { t.Fatalf("expected role choice actions, got %+v", rNone.Actions) }
+	if len(rNone.Actions) < 2 {
+		t.Fatalf("expected role choice actions, got %+v", rNone.Actions)
+	}
 	filesAfterNone, _ := filepath.Glob(filepath.Join(logDir, "*.nul"))
 	if len(filesAfterNone) != 0 {
 		t.Fatalf("task delivered despite missing target selection: %v", filesAfterNone)

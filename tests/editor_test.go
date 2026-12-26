@@ -4,8 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 	"testing"
+	"time"
 
 	"muxgrove/internal/cli"
 	"muxgrove/tests/support"
@@ -121,16 +121,16 @@ dofile(repo_root .. "/plugin/muxgrove.lua")
 local files = require("muxgrove.files")
 local api = require("muxgrove")
 local client = require("muxgrove.client")
-client.setup({ binary = `+luaQuote(support.Binary(t))+`, socket = `+luaQuote(env.Socket1)+`, state_dir = `+luaQuote(env.StateDir)+`, cwd = `+luaQuote(repoA)+` })
+client.setup({ binary = ` + luaQuote(support.Binary(t)) + `, socket = ` + luaQuote(env.Socket1) + `, state_dir = ` + luaQuote(env.StateDir) + `, cwd = ` + luaQuote(repoA) + ` })
 
-local fileA = `+luaQuote(filepath.Join(repoA, "src", "foo.txt"))+`
+local fileA = ` + luaQuote(filepath.Join(repoA, "src", "foo.txt")) + `
 vim.cmd.edit(fileA)
 local orig_buf = vim.api.nvim_get_current_buf()
 vim.api.nvim_buf_set_lines(orig_buf, 0, 1, false, { "UNSAVED_SOURCE_SENTINEL" })
 vim.api.nvim_win_set_cursor(0, { 25, 0 })
 
 local jumped
-files.open_in_worktree({ workspace_id = `+luaQuote(wsB)+`, file = fileA, line = 25, open_env = true }, function(err, res)
+files.open_in_worktree({ workspace_id = ` + luaQuote(wsB) + `, file = fileA, line = 25, open_env = true }, function(err, res)
     assert(err == nil, "open_in_worktree err: " .. tostring(err and err.message))
     jumped = res
 end)
@@ -147,7 +147,7 @@ assert(#cur_lines == 30, "source buffer line count changed: " .. #cur_lines)
 assert(cur_lines[1] == "UNSAVED_SOURCE_SENTINEL", "source unsaved edit lost")
 
 -- Verify target instance buffer and cursor via RPC.
-local ch = vim.fn.sockconnect("pipe", `+luaQuote(rpcPath)+`, { rpc = true })
+local ch = vim.fn.sockconnect("pipe", ` + luaQuote(rpcPath) + `, { rpc = true })
 assert(ch > 0, "connect target rpc failed")
 local tname = vim.fn.rpcrequest(ch, "nvim_buf_get_name", 0)
 local tcur = vim.fn.rpcrequest(ch, "nvim_win_get_cursor", 0)
@@ -159,7 +159,7 @@ assert(tlcount == 5)
 
 -- Read-only diff comparison: two nofile readonly buffers, original unsaved buffer untouched.
 local diff_res
-files.diff_with_worktree({ workspace_id = `+luaQuote(wsB)+`, file = fileA }, function(err, res)
+files.diff_with_worktree({ workspace_id = ` + luaQuote(wsB) + `, file = fileA }, function(err, res)
     assert(err == nil, "diff err: " .. tostring(err and err.message))
     diff_res = res
 end)
@@ -173,24 +173,24 @@ end
 assert(vim.bo[orig_buf].modified == true, "original buffer modified state changed by diff")
 
 -- Missing target file: must not create buffer on target nor file on disk, while environment opened.
-local onlyA = `+luaQuote(filepath.Join(repoA, "src", "only-in-a.txt"))+`
+local onlyA = ` + luaQuote(filepath.Join(repoA, "src", "only-in-a.txt")) + `
 local missRes
-files.open_in_worktree({ workspace_id = `+luaQuote(wsB)+`, file = onlyA, line = 3, open_env = true }, function(err, res)
+files.open_in_worktree({ workspace_id = ` + luaQuote(wsB) + `, file = onlyA, line = 3, open_env = true }, function(err, res)
     missRes = res
 end)
 assert(vim.wait(10000, function() return missRes ~= nil end, 20), "missing locate timed out")
 assert(missRes.editor_jumped == false and missRes.file_created == false, "missing file wrongly opened")
 assert(missRes.workspace_opened == true, "environment should still open on missing file")
-local ch2 = vim.fn.sockconnect("pipe", `+luaQuote(rpcPath)+`, { rpc = true })
-local exists_missing = vim.fn.rpcrequest(ch2, "nvim_call_function", "bufexists", { `+luaQuote(filepath.Join(wtB, "src", "only-in-a.txt"))+` })
+local ch2 = vim.fn.sockconnect("pipe", ` + luaQuote(rpcPath) + `, { rpc = true })
+local exists_missing = vim.fn.rpcrequest(ch2, "nvim_call_function", "bufexists", { ` + luaQuote(filepath.Join(wtB, "src", "only-in-a.txt")) + ` })
 vim.fn.chanclose(ch2)
 assert(exists_missing == 0, "missing target file buffer was created on target instance")
 
 -- Symlink escape rejected.
-local escFile = `+luaQuote(filepath.Join(repoA, "src", "escape-link.txt"))+`
-os.execute("ln -sf " .. `+luaQuote(outsideFile)+` .. " " .. `+luaQuote(filepath.Join(repoA, "src", "escape-link.txt"))+`)
+local escFile = ` + luaQuote(filepath.Join(repoA, "src", "escape-link.txt")) + `
+os.execute("ln -sf " .. ` + luaQuote(outsideFile) + ` .. " " .. ` + luaQuote(filepath.Join(repoA, "src", "escape-link.txt")) + `)
 local escRes
-files.open_in_worktree({ workspace_id = `+luaQuote(wsB)+`, file = escFile, line = 1, open_env = false }, function(err, res)
+files.open_in_worktree({ workspace_id = ` + luaQuote(wsB) + `, file = escFile, line = 1, open_env = false }, function(err, res)
     escRes = res
 end)
 assert(vim.wait(8000, function() return escRes ~= nil end, 20), "symlink locate timed out")
@@ -199,10 +199,10 @@ assert(escRes.editor_jumped == false, "symlink escape opened file")
 -- RPC failure: point editor pane option to dead RPC socket -> graceful failure, no new local file.
 local curBufBefore = vim.api.nvim_get_current_buf()
 `
-srcScript += `
-vim.system({ "tmux", "-S", `+luaQuote(env.Socket1)+`, "set-option", "-p", "-t", `+luaQuote(editorPane)+`, "@muxgrove_nvim_rpc", "/tmp/mg-dead-rpc-nonexistent.sock" }):wait()
+	srcScript += `
+vim.system({ "tmux", "-S", ` + luaQuote(env.Socket1) + `, "set-option", "-p", "-t", ` + luaQuote(editorPane) + `, "@muxgrove_nvim_rpc", "/tmp/mg-dead-rpc-nonexistent.sock" }):wait()
 local rpcFailRes
-files.open_in_worktree({ workspace_id = `+luaQuote(wsB)+`, file = fileA, line = 2, open_env = false }, function(err, res)
+files.open_in_worktree({ workspace_id = ` + luaQuote(wsB) + `, file = fileA, line = 2, open_env = false }, function(err, res)
     rpcFailRes = res
 end)
 assert(vim.wait(10000, function() return rpcFailRes ~= nil end, 20), "rpc fail locate timed out")
@@ -228,10 +228,10 @@ print("EDITOR_CONTINUITY_OK")
 	waitScript := `
 local client = require("muxgrove.client")
 local api = require("muxgrove")
-client.setup({ binary = `+luaQuote(support.Binary(t))+`, socket = `+luaQuote(env.Socket1)+`, state_dir = `+luaQuote(env.StateDir)+`, cwd = `+luaQuote(repoA)+` })
+client.setup({ binary = ` + luaQuote(support.Binary(t)) + `, socket = ` + luaQuote(env.Socket1) + `, state_dir = ` + luaQuote(env.StateDir) + `, cwd = ` + luaQuote(repoA) + ` })
 local done, focusRes, focusErr = false, nil, nil
 api.pick_waiting({
-    client = `+luaQuote(cc.Name)+`,
+    client = ` + luaQuote(cc.Name) + `,
     all_sockets = false,
     ui_select = function(items, opts, on_choice)
         assert(#items >= 2, "expected >=2 waiting items, got " .. #items)

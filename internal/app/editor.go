@@ -13,20 +13,20 @@ import (
 )
 
 type EditorLocateResult struct {
-	WorkspaceID    string `json:"workspace_id"`
-	ProjectID      string `json:"project_id"`
-	Path           string `json:"path"` // worktree root
-	RelativePath   string `json:"relative_path,omitempty"`
-	TargetPath     string `json:"target_path,omitempty"`
-	Line           int    `json:"line"`
-	FileExists     bool   `json:"file_exists"`
-	SymlinkSafe    bool   `json:"symlink_safe"`
-	WorkspaceOpened bool  `json:"workspace_opened"`
-	SessionID      string `json:"session_id,omitempty"`
-	Socket         string `json:"socket"`
-	PaneID         string `json:"pane_id,omitempty"`
-	NvimRPC        string `json:"nvim_rpc,omitempty"`
-	Reason         string `json:"reason,omitempty"`
+	WorkspaceID     string `json:"workspace_id"`
+	ProjectID       string `json:"project_id"`
+	Path            string `json:"path"` // worktree root
+	RelativePath    string `json:"relative_path,omitempty"`
+	TargetPath      string `json:"target_path,omitempty"`
+	Line            int    `json:"line"`
+	FileExists      bool   `json:"file_exists"`
+	SymlinkSafe     bool   `json:"symlink_safe"`
+	WorkspaceOpened bool   `json:"workspace_opened"`
+	SessionID       string `json:"session_id,omitempty"`
+	Socket          string `json:"socket"`
+	PaneID          string `json:"pane_id,omitempty"`
+	NvimRPC         string `json:"nvim_rpc,omitempty"`
+	Reason          string `json:"reason,omitempty"`
 }
 
 func safeJoinUnderRoot(root, rel string) (string, string, error) {

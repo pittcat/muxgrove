@@ -237,7 +237,7 @@ type CLIOptions struct {
 	WorkDir    string
 	ExtraEnv   []string
 	SkipSocket bool
-	Stdin string
+	Stdin      string
 }
 
 func (e *Env) RunCLI(t *testing.T, args []string, opts CLIOptions) (cli.Envelope, int, string) {

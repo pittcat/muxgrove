@@ -259,7 +259,9 @@ pre_remove = ["touch created-by-hook.txt"]
 	os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(cfg), 0o644)
 	wsID := workspaceIDByPath(t, env, wt)
 	roH, coH, _ := env.RunCLI(t, []string{"open", wsID, "--template", "hkr", "--background"}, support.CLIOptions{})
-	if coH != 0 { t.Fatalf("open hkr failed code=%d err=%+v", coH, roH.Error) }
+	if coH != 0 {
+		t.Fatalf("open hkr failed code=%d err=%+v", coH, roH.Error)
+	}
 	// Stop so worktree can be removed.
 	stopWorkspace(t, env, wsID, env.Socket1)
 

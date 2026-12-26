@@ -83,16 +83,16 @@ type EventContext struct {
 }
 
 type EventOutcome struct {
-	Accepted   bool                    `json:"accepted"`
-	Ignored    bool                    `json:"ignored,omitempty"`
-	IsSubagent bool                    `json:"is_subagent,omitempty"`
-	Reason     string                  `json:"reason,omitempty"`
-	Outcome    string                  `json:"outcome,omitempty"`
-	Status     string                  `json:"status"`
-	Role       string                  `json:"role"`
-	Provider   string                  `json:"provider"`
-	ConversationID string                `json:"conversation_id,omitempty"`
-	Write      *store.EventWriteOutcome `json:"write,omitempty"`
+	Accepted       bool                     `json:"accepted"`
+	Ignored        bool                     `json:"ignored,omitempty"`
+	IsSubagent     bool                     `json:"is_subagent,omitempty"`
+	Reason         string                   `json:"reason,omitempty"`
+	Outcome        string                   `json:"outcome,omitempty"`
+	Status         string                   `json:"status"`
+	Role           string                   `json:"role"`
+	Provider       string                   `json:"provider"`
+	ConversationID string                   `json:"conversation_id,omitempty"`
+	Write          *store.EventWriteOutcome `json:"write,omitempty"`
 }
 
 // HandleHookEvent validates that the event belongs to the current verified binding,

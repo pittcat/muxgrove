@@ -14,18 +14,18 @@ import (
 )
 
 type Worktree struct {
-	Path     string `json:"path"`
-	Head     string `json:"head"`
-	Branch   string `json:"branch"`
-	BranchRef string `json:"branch_ref,omitempty"`
-	Detached bool   `json:"detached"`
-	Bare     bool   `json:"bare"`
-	Locked   bool   `json:"locked"`
-	LockedReason string `json:"locked_reason,omitempty"`
-	Prunable bool   `json:"prunable"`
+	Path           string `json:"path"`
+	Head           string `json:"head"`
+	Branch         string `json:"branch"`
+	BranchRef      string `json:"branch_ref,omitempty"`
+	Detached       bool   `json:"detached"`
+	Bare           bool   `json:"bare"`
+	Locked         bool   `json:"locked"`
+	LockedReason   string `json:"locked_reason,omitempty"`
+	Prunable       bool   `json:"prunable"`
 	PrunableReason string `json:"prunable_reason,omitempty"`
-	IsMain   bool   `json:"is_main"`
-	GitDir   string `json:"git_dir"`
+	IsMain         bool   `json:"is_main"`
+	GitDir         string `json:"git_dir"`
 }
 
 type Git struct {

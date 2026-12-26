@@ -11,14 +11,14 @@ import (
 )
 
 type WorktreeStatus struct {
-	TrackedDirty []string `json:"tracked_dirty"`
-	Untracked    []string `json:"untracked"`
-	Ignored      []string `json:"ignored"`
-	TrackedCount int      `json:"tracked_count"`
-	UntrackedCount int    `json:"untracked_count"`
-	IgnoredCount int      `json:"ignored_count"`
-	Clean        bool     `json:"clean"`
-	Digest       string   `json:"digest"`
+	TrackedDirty   []string `json:"tracked_dirty"`
+	Untracked      []string `json:"untracked"`
+	Ignored        []string `json:"ignored"`
+	TrackedCount   int      `json:"tracked_count"`
+	UntrackedCount int      `json:"untracked_count"`
+	IgnoredCount   int      `json:"ignored_count"`
+	Clean          bool     `json:"clean"`
+	Digest         string   `json:"digest"`
 }
 
 // StatusSnapshot captures tracked changes, untracked files and ignored files.

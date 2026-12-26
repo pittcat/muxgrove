@@ -12,15 +12,15 @@ import (
 )
 
 type ResumeRoleOption struct {
-	Role            string   `json:"role"`
-	Provider        string   `json:"provider"`
-	PaneID          string   `json:"pane_id,omitempty"`
-	ConversationID  string   `json:"conversation_id,omitempty"`
-	Status          string   `json:"status"`
-	ProcessAlive    bool     `json:"process_alive"`
-	CanExactResume  bool     `json:"can_exact_resume"`
-	Options         []string `json:"options"` // subset of reuse_process, exact_resume, new
-	Reason          string   `json:"reason,omitempty"`
+	Role           string   `json:"role"`
+	Provider       string   `json:"provider"`
+	PaneID         string   `json:"pane_id,omitempty"`
+	ConversationID string   `json:"conversation_id,omitempty"`
+	Status         string   `json:"status"`
+	ProcessAlive   bool     `json:"process_alive"`
+	CanExactResume bool     `json:"can_exact_resume"`
+	Options        []string `json:"options"` // subset of reuse_process, exact_resume, new
+	Reason         string   `json:"reason,omitempty"`
 }
 
 type ResumeRequest struct {

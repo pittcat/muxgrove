@@ -59,9 +59,9 @@ type preflightMsg struct {
 }
 
 type Model struct {
-	ctx   context.Context
-	svc   *app.Service
-	cctx  *cli.Context
+	ctx  context.Context
+	svc  *app.Service
+	cctx *cli.Context
 
 	width  int
 	height int
@@ -78,22 +78,22 @@ type Model struct {
 	selectedID    string
 	selectionLost bool // selected target disappeared on refresh; actions blocked until explicit cursor move
 
-	mode        string // list, new, confirm
-	statusMsg   string
-	refreshing  bool
-	refreshGen  int
-	tickEvery   time.Duration
+	mode       string // list, new, confirm
+	statusMsg  string
+	refreshing bool
+	refreshGen int
+	tickEvery  time.Duration
 
 	// new form fields: branch, start, template, task
 	newInputs []textinput.Model
 	newFocus  int
 
 	// confirm state
-	confirmKind string
-	confirmTargetID string
-	preflight *app.PreflightResult
+	confirmKind      string
+	confirmTargetID  string
+	preflight        *app.PreflightResult
 	preflightLoading bool
-	pendingID string
+	pendingID        string
 
 	quitting bool
 }
@@ -130,9 +130,9 @@ func NewModel(ctx context.Context, cctx *cli.Context, opts Options) Model {
 		width: 100, height: 30,
 		scopeGlobal: opts.GlobalScope,
 		filterInput: ti,
-		tickEvery: tick,
-		mode: "list",
-		newInputs: newInputs,
+		tickEvery:   tick,
+		mode:        "list",
+		newInputs:   newInputs,
 	}
 	m.recomputeVisible()
 	return m
@@ -296,13 +296,13 @@ func (m *Model) SetItemsForTest(items []Item) {
 	m.recomputeVisible()
 }
 
-func (m Model) VisibleItems() []Item { return m.visible }
-func (m Model) CursorIndex() int { return m.cursor }
-func (m Model) ScopeIsGlobal() bool { return m.scopeGlobal }
+func (m Model) VisibleItems() []Item    { return m.visible }
+func (m Model) CursorIndex() int        { return m.cursor }
+func (m Model) ScopeIsGlobal() bool     { return m.scopeGlobal }
 func (m Model) SelectionLostFlag() bool { return m.selectionLost }
-func (m Model) StatusMessage() string { return m.statusMsg }
-func (m Model) ModeName() string { return m.mode }
-func (m Model) Quitting() bool { return m.quitting }
+func (m Model) StatusMessage() string   { return m.statusMsg }
+func (m Model) ModeName() string        { return m.mode }
+func (m Model) Quitting() bool          { return m.quitting }
 
 func (m *Model) moveCursor(delta int) {
 	if len(m.visible) == 0 {

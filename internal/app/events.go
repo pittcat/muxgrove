@@ -10,25 +10,25 @@ import (
 	"muxgrove/internal/agent"
 	"muxgrove/internal/cli"
 	"muxgrove/internal/store"
-	"muxgrove/internal/tmux"
 	"muxgrove/internal/template"
+	"muxgrove/internal/tmux"
 )
 
 type AgentStatusItem struct {
-	WorkspaceID     string `json:"workspace_id"`
-	ProjectID       string `json:"project_id,omitempty"`
-	Path            string `json:"path,omitempty"`
-	Branch          string `json:"branch,omitempty"`
-	Socket          string `json:"socket"`
-	SessionID       string `json:"session_id,omitempty"`
-	Role            string `json:"role"`
-	Provider        string `json:"provider"`
-	PaneID          string `json:"pane_id,omitempty"`
-	Status          string `json:"status"` // working, waiting, idle, unknown, stopped
-	ConversationID  string `json:"conversation_id,omitempty"`
-	EventAt         int64  `json:"event_at,omitempty"`
-	ProcessAlive    bool   `json:"process_alive"`
-	CanExactResume  bool   `json:"can_exact_resume"`
+	WorkspaceID    string `json:"workspace_id"`
+	ProjectID      string `json:"project_id,omitempty"`
+	Path           string `json:"path,omitempty"`
+	Branch         string `json:"branch,omitempty"`
+	Socket         string `json:"socket"`
+	SessionID      string `json:"session_id,omitempty"`
+	Role           string `json:"role"`
+	Provider       string `json:"provider"`
+	PaneID         string `json:"pane_id,omitempty"`
+	Status         string `json:"status"` // working, waiting, idle, unknown, stopped
+	ConversationID string `json:"conversation_id,omitempty"`
+	EventAt        int64  `json:"event_at,omitempty"`
+	ProcessAlive   bool   `json:"process_alive"`
+	CanExactResume bool   `json:"can_exact_resume"`
 }
 
 func registerEventHandlers(m map[string]HandlerFunc) {
@@ -314,8 +314,8 @@ func handleAgentStatusLike(ctx context.Context, inv *Invocation, waitingOnly boo
 	}
 	out := map[string]any{
 		"socket": socketFilter,
-		"items": items,
-		"count": len(items),
+		"items":  items,
+		"count":  len(items),
 	}
 	return out, nil
 }
@@ -364,12 +364,12 @@ func hookConfigForProvider(provider string) (map[string]any, error) {
 	// Hook command uses dynamic tmux pane context; --json omitted so stdout is pure "{}" object JSON.
 	cmd := "muxgrove agent hook --provider " + provider
 	events := map[string][]string{
-		"SessionStart":   {cmd},
-		"SessionEnd":     {cmd},
+		"SessionStart":     {cmd},
+		"SessionEnd":       {cmd},
 		"UserPromptSubmit": {cmd},
-		"Stop":           {cmd},
-		"SubagentStop":   {cmd},
-		"Notification":   {cmd},
+		"Stop":             {cmd},
+		"SubagentStop":     {cmd},
+		"Notification":     {cmd},
 	}
 	hooksObj := map[string]any{}
 	for ev, cmds := range events {

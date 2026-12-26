@@ -10,8 +10,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mattn/go-runewidth"
 
-	"muxgrove/internal/cli"
 	"muxgrove/internal/app"
+	"muxgrove/internal/cli"
 	"muxgrove/internal/git"
 )
 
@@ -142,4 +142,4 @@ func TestNarrowWindowChinesePathsAndConflictReason(t *testing.T) {
 }
 
 func gitStatusZero() git.WorktreeStatus { return git.WorktreeStatus{} }
-func errStub() error { return errors.New("confirmation_required") }
+func errStub() error                    { return errors.New("confirmation_required") }

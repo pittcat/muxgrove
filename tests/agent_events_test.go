@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	_ "modernc.org/sqlite"
 	"muxgrove/internal/agent"
 	"muxgrove/internal/cli"
 	"muxgrove/tests/support"
-	_ "modernc.org/sqlite"
 )
 
 func sendHook(t *testing.T, env *support.Env, socket string, args []string, payload map[string]any) agent.EventOutcome {

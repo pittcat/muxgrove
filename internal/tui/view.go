@@ -9,11 +9,11 @@ import (
 )
 
 var (
-	titleStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("12"))
-	selStyle     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("15")).Background(lipgloss.Color("4"))
-	dimStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
-	warnStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
-	errStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
+	titleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("12"))
+	selStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("15")).Background(lipgloss.Color("4"))
+	dimStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
+	warnStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
+	errStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 )
 
 func fitWidth(s string, w int) string {
