@@ -18,7 +18,7 @@ internal/
   agent/                    Claude/Codex 能力、任务投递与防重放、Hook 白名单事件与精确恢复
   tui/                      Bubble Tea 模型与视图（TUI/Popup 共用，直接调用 app 层）
 templates/                  内置 minimal / claude / codex / multi-agent TOML 与 embed FS
-lua/muxgrove/               Neovim 客户端（client/init/picker/health/files/status）
+lua/muxgrove/               Neovim 客户端（client/init/ui/picker/health/files/status）
 plugin/muxgrove.lua         仅注册新命令；不加载旧插件、不执行外部命令
 integrations/               tmux popup 配置与 agent hooks 接入说明
 tests/                      Go 集成测试（全部使用临时隔离 tmux socket 与 HOME/XDG）与 support 夹具

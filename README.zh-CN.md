@@ -205,10 +205,16 @@ muxgrove template trust --project <project-id> --json
 
 ## Neovim 插件要点
 
-- 命令：`:MuxGrove`、`:MuxGroveGlobal`、`:MuxGroveNew [branch]`（创建并打开）、`:MuxGroveLast`、
-  `:MuxGroveActions`、`:MuxGroveWaiting`、`:MuxGroveDiff <id>`、`:MuxGroveStop <id>`、`:MuxGroveRemove <id>`。
-- 选择器支持内置 `vim.ui.select`、Snacks 与 fzf-lua；picker 内建切换项目/全局范围、新建工作树、登记当前项目、
-  last 返回、等待 Agent 过滤与刷新动作；无第三方插件时内置选择器即可创建、跳转、取消删除，旧请求晚返回不会覆盖新列表。
+- 命令：`:MuxGrove`、`:MuxGroveGlobal`、`:MuxGroveNew [branch]`（统一新建流程：分支名、起点、模板选择
+  （内置 + 项目/用户自定义 TOML 模板）、可选初始任务输入，随后打开）、`:MuxGroveLast`、
+  `:MuxGroveActions`、`:MuxGroveWaiting`、`:MuxGroveDiff [id]`、`:MuxGroveStop [id]`、`:MuxGroveRemove [id]`。
+  三个子命令省略 `<id>` 时先弹工作区选择器；预检失败、参数错误、取消和成功均有 `vim.notify` 明确反馈。
+- 选择器支持内置 `vim.ui.select`、Snacks（关闭文件预览窗、分段高亮格式化）与 fzf-lua（窗口标题、快捷键
+  header、对齐列与缩短路径、`[action]` 前缀分组、`no_hide = true`）；fzf-lua 主选择器快捷键：`enter`/`ctrl-o`
+  前台打开、`ctrl-b` 后台打开、`ctrl-p` 置顶、`ctrl-s` 停止、`ctrl-d` 删除、`ctrl-f` diff、`ctrl-a` 动作菜单、
+  `ctrl-x` 切换项目/全局范围、`ctrl-r` 刷新（切范围与刷新复用原窗口并保留搜索词）。二级菜单与确认框跟随
+  `picker`/`adapter` 设置并支持 `ui_select`/`ui_input` 透传。`Session:close()` 会真正关闭已打开的浮窗；
+  `client.list` 默认按 scope 区分请求 tag，不同范围并发查询互不丢弃回调。
 - `edit_in_worktree` 只连接受管且绑定匹配的 pane 上登记的本地 Neovim RPC；目标文件缺失或软链接越界时不新建
   文件（环境仍会正常打开）；目标文件较短时行号自动限制到末行；源缓冲区未保存内容完全不变。Diff 使用只读
   `nofile` 缓冲区。

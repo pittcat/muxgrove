@@ -125,15 +125,30 @@ function M.open_in_worktree(opts, cb)
     end, { socket = opts.socket })
 end
 
+local function default_diff_cb(opts)
+    return function(err, res)
+        if err then
+            vim.notify("diff failed: " .. (err.message or tostring(err)), vim.log.levels.ERROR, { title = "muxgrove" })
+        elseif res and res.diff_opened == false then
+            vim.notify("diff not opened: " .. (res.reason or "target file missing or unsafe"), vim.log.levels.WARN, { title = "muxgrove" })
+        elseif res and res.diff_opened then
+            vim.notify("Diff opened: " .. (res.target_path or opts.workspace_id or ""), vim.log.levels.INFO, { title = "muxgrove" })
+        end
+    end
+end
+
 ---Read-only diff comparison between a buffer in current Neovim and a file in another worktree.
 ---Uses two read-only scratch/diff views and never modifies existing unsaved buffers.
 function M.diff_with_worktree(opts, cb)
     opts = opts or {}
-    cb = cb or function() end
+    cb = cb or default_diff_cb(opts)
+    local target_ws = opts.workspace_id
+    if not target_ws or target_ws == "" then
+        cb({ code = "invalid_input", message = "diff requires workspace_id" }, nil)
+        return
+    end
     local cur_buf = vim.api.nvim_get_current_buf()
     local cur_path = vim.api.nvim_buf_get_name(cur_buf)
-    local target_ws = opts.workspace_id
-    assert(target_ws and target_ws ~= "", "workspace_id is required for diff")
 
     local args = { "editor", "locate", "--workspace", target_ws }
     if opts.rel then
@@ -154,6 +169,9 @@ function M.diff_with_worktree(opts, cb)
         -- on one diff side, and a read-only snapshot of current buffer content on the other side.
         local orig_lines = vim.api.nvim_buf_get_lines(cur_buf, 0, -1, false)
         local target_lines = vim.fn.readfile(res.target_path)
+        local ft = vim.bo[cur_buf].filetype
+        local base = vim.fn.fnamemodify(cur_path ~= "" and cur_path or (opts.rel or "buffer"), ":t")
+        local stamp = tostring(vim.uv.now and vim.uv.now() or os.time())
         -- Split safely on lines (readfile strips newlines already).
         vim.cmd("tabnew")
         local w1 = vim.api.nvim_get_current_win()
@@ -162,6 +180,8 @@ function M.diff_with_worktree(opts, cb)
         vim.bo[scratch1].buftype = "nofile"
         vim.bo[scratch1].bufhidden = "wipe"
         vim.bo[scratch1].swapfile = false
+        if ft ~= "" then vim.bo[scratch1].filetype = ft end
+        pcall(vim.api.nvim_buf_set_name, scratch1, "muxgrove://diff/current/" .. stamp .. "/" .. base)
         vim.bo[scratch1].modifiable = false
         vim.bo[scratch1].readonly = true
         vim.api.nvim_win_set_buf(w1, scratch1)
@@ -174,6 +194,8 @@ function M.diff_with_worktree(opts, cb)
         vim.bo[scratch2].buftype = "nofile"
         vim.bo[scratch2].bufhidden = "wipe"
         vim.bo[scratch2].swapfile = false
+        if ft ~= "" then vim.bo[scratch2].filetype = ft end
+        pcall(vim.api.nvim_buf_set_name, scratch2, "muxgrove://diff/target/" .. stamp .. "/" .. base)
         vim.bo[scratch2].modifiable = false
         vim.bo[scratch2].readonly = true
         vim.api.nvim_win_set_buf(w2, scratch2)

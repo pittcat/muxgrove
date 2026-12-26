@@ -247,7 +247,20 @@ function M.list(opts, cb)
     if opts.include_archived then
         table.insert(args, "--include-archived")
     end
-    M.request(args, cb, { tag = opts.tag or "muxgrove:list", timeout = opts.timeout })
+    local tag = opts.tag
+    if tag == false then
+        tag = nil
+    elseif tag == nil then
+        local scope_key = tostring(opts.scope or "project")
+        if opts.project then scope_key = scope_key .. ":" .. tostring(opts.project) end
+        tag = "muxgrove:list:" .. scope_key
+    end
+    M.request(args, cb, {
+        tag = tag,
+        timeout = opts.timeout,
+        socket = opts.socket,
+        cwd = opts.cwd,
+    })
 end
 
 function M.open(opts, cb)
@@ -283,7 +296,10 @@ end
 
 function M.create(opts, cb)
     opts = opts or {}
-    local args = { "new", opts.branch or "" }
+    local args = { "new" }
+    if opts.branch and opts.branch ~= "" then
+        table.insert(args, opts.branch)
+    end
     if opts.mode == "checkout" then
         vim.list_extend(args, { "--checkout" })
     elseif opts.mode == "new" then
@@ -295,7 +311,9 @@ function M.create(opts, cb)
     if opts.template and opts.template ~= "" then
         vim.list_extend(args, { "--template", opts.template })
     end
-    if opts.background then
+    if opts.no_open then
+        table.insert(args, "--no-open")
+    elseif opts.background then
         table.insert(args, "--background")
     end
     if opts.task and opts.task ~= "" then
@@ -312,7 +330,11 @@ function M.project_add(path, cb)
 end
 
 function M.trust_project(project_id, cb)
-    M.request({ "template", "trust", "--project", project_id }, cb, {})
+    local args = { "template", "trust" }
+    if project_id and project_id ~= "" then
+        vim.list_extend(args, { "--project", project_id })
+    end
+    M.request(args, cb, {})
 end
 
 function M.doctor(cb, opts)

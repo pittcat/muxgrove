@@ -1,4 +1,5 @@
 local client = require("muxgrove.client")
+local ui = require("muxgrove.ui")
 
 local M = {}
 
@@ -22,7 +23,68 @@ function M.get_config()
 end
 
 local function notify(msg, level)
-    vim.notify(msg, level or vim.log.levels.INFO, { title = "muxgrove" })
+    ui.notify(msg, level)
+end
+
+local function default_ui_select(opts)
+    return ui.make_select(opts and opts.ui_select or state.opts.ui_select, (opts and opts.adapter) or state.opts.picker)
+end
+
+local function default_stop_cb(opts)
+    return function(err, res)
+        if err then
+            notify("stop failed: " .. (err.message or tostring(err)), vim.log.levels.ERROR)
+        elseif res and res.cancelled then
+            notify("stop cancelled", vim.log.levels.INFO)
+        else
+            notify("Stopped workspace " .. tostring(opts.workspace_id or (res and res.workspace_id) or ""), vim.log.levels.INFO)
+        end
+    end
+end
+
+local function default_remove_cb(opts)
+    return function(err, res)
+        if err then
+            local level = (res and res.removed) and vim.log.levels.WARN or vim.log.levels.ERROR
+            notify("remove failed: " .. (err.message or tostring(err)), level)
+        elseif res and res.cancelled then
+            notify("remove cancelled", vim.log.levels.INFO)
+        elseif res and res.removed then
+            local label = res.path or opts.workspace_id or ""
+            notify(string.format("Removed worktree %s (branch %s kept)", label, res.branch or ""), vim.log.levels.INFO)
+        else
+            notify("Remove completed for " .. tostring(opts.workspace_id or ""), vim.log.levels.INFO)
+        end
+    end
+end
+
+---Interactively pick a workspace from current/project scope.
+function M.pick_workspace(opts, cb)
+    opts = opts or {}
+    cb = cb or function() end
+    local scope = opts.scope or "project"
+    client.list({ scope = scope, socket = opts.socket, tag = false }, function(err, res)
+        if err then
+            local werr = { code = err.code or "list_failed", message = "list failed: " .. (err.message or tostring(err)) }
+            notify(werr.message, vim.log.levels.ERROR)
+            cb(werr)
+            return
+        end
+        local ws = (res and res.workspaces) or {}
+        if #ws == 0 then
+            notify("no workspaces available in scope " .. scope, vim.log.levels.WARN)
+            cb(nil, { cancelled = true })
+            return
+        end
+        local select_fn = default_ui_select(opts)
+        select_fn(ws, {
+            prompt = opts.prompt or "Select workspace",
+            kind = "muxgrove",
+            format_item = require("muxgrove.picker").format_item,
+        }, function(choice)
+            cb(choice)
+        end)
+    end)
 end
 
 function M.list(opts, cb)
@@ -68,11 +130,27 @@ end
 ---opts.confirm: optional fun(preflight) -> boolean|nil (async signature fun(preflight, done(bool)))
 function M.stop(opts, cb)
     opts = opts or {}
-    cb = cb or function() end
+    cb = cb or default_stop_cb(opts)
     local ws_id = opts.workspace_id
     if not ws_id or ws_id == "" then
-        -- Resolve from CLI list current item or ask picker; require workspace_id when non-interactive.
-        cb({ code = "invalid_input", message = "stop requires workspace_id" })
+        if opts.interactive == false then
+            cb({ code = "invalid_input", message = "stop requires workspace_id" })
+            return
+        end
+        M.pick_workspace({
+            prompt = "Select workspace to stop",
+            scope = opts.scope,
+            socket = opts.socket,
+            ui_select = opts.ui_select,
+            adapter = opts.adapter,
+        }, function(w)
+            if not w then
+                cb(nil, { cancelled = true })
+                return
+            end
+            local o = vim.tbl_extend("force", opts, { workspace_id = w.workspace_id })
+            M.stop(o, cb)
+        end)
         return
     end
     local args = { "stop", ws_id }
@@ -105,8 +183,16 @@ function M.stop(opts, cb)
                 end
             else
                 local labels = { "Cancel", "Confirm stop" }
-                local ui = opts.ui_select or vim.ui.select
-                ui(labels, { prompt = "Stop environment on " .. (preflight.path or ws_id) .. "?" }, function(sel)
+                local prompt = "Stop environment on " .. (preflight.path or ws_id) .. "?"
+                if preflight.reasons and #preflight.reasons > 0 then
+                    prompt = prompt .. "\n" .. table.concat(preflight.reasons, "\n")
+                end
+                ui.select(labels, {
+                    prompt = prompt,
+                    kind = "muxgrove_confirm",
+                    ui_select = opts.ui_select or state.opts.ui_select,
+                    adapter = opts.adapter or state.opts.picker,
+                }, function(sel)
                     on_decision(sel == "Confirm stop")
                 end)
             end
@@ -119,10 +205,27 @@ end
 ---Two-step remove with impact display and UI confirmation. Cancel makes no destructive call.
 function M.remove(opts, cb)
     opts = opts or {}
-    cb = cb or function() end
+    cb = cb or default_remove_cb(opts)
     local ws_id = opts.workspace_id
     if not ws_id or ws_id == "" then
-        cb({ code = "invalid_input", message = "remove requires workspace_id" })
+        if opts.interactive == false then
+            cb({ code = "invalid_input", message = "remove requires workspace_id" })
+            return
+        end
+        M.pick_workspace({
+            prompt = "Select workspace to remove",
+            scope = opts.scope,
+            socket = opts.socket,
+            ui_select = opts.ui_select,
+            adapter = opts.adapter,
+        }, function(w)
+            if not w then
+                cb(nil, { cancelled = true })
+                return
+            end
+            local o = vim.tbl_extend("force", opts, { workspace_id = w.workspace_id })
+            M.remove(o, cb)
+        end)
         return
     end
     local args = { "remove", ws_id }
@@ -155,9 +258,15 @@ function M.remove(opts, cb)
                     on_decision(ret)
                 end
             else
-                local ui = opts.ui_select or vim.ui.select
-                local prompt = string.format("Remove worktree %s (branch %s kept)? tracked=%d untracked=%d", preflight.path or ws_id, preflight.branch or "", (preflight.git_status or {}).tracked_count or 0, (preflight.git_status or {}).untracked_count or 0)
-                ui({ "Cancel", "Confirm remove" }, { prompt = prompt }, function(sel)
+                local reason_text = (preflight.reasons and #preflight.reasons > 0)
+                    and ("\nreasons: " .. table.concat(preflight.reasons, "; ")) or ""
+                local prompt = string.format("Remove worktree %s (branch %s kept)? tracked=%d untracked=%d%s", preflight.path or ws_id, preflight.branch or "", (preflight.git_status or {}).tracked_count or 0, (preflight.git_status or {}).untracked_count or 0, reason_text)
+                ui.select({ "Cancel", "Confirm remove" }, {
+                    prompt = prompt,
+                    kind = "muxgrove_confirm",
+                    ui_select = opts.ui_select or state.opts.ui_select,
+                    adapter = opts.adapter or state.opts.picker,
+                }, function(sel)
                     on_decision(sel == "Confirm remove")
                 end)
             end
@@ -169,7 +278,9 @@ end
 
 function M.focus_agent(item, opts, cb)
     opts = opts or {}
-    cb = cb or function() end
+    cb = cb or function(err)
+        if err then notify("focus agent failed: " .. (err.message or tostring(err)), vim.log.levels.ERROR) end
+    end
     local args = { "focus", item.workspace_id }
     if item.role then
         vim.list_extend(args, { "--role", item.role })
@@ -201,9 +312,11 @@ function M.pick_waiting(opts, cb)
             if cb then cb(nil, {}) end
             return
         end
-        local ui = opts.ui_select or vim.ui.select
-        ui(items, {
+        ui.select(items, {
             prompt = "Waiting agents (select to focus role pane)",
+            kind = "muxgrove_waiting",
+            ui_select = opts.ui_select or state.opts.ui_select,
+            adapter = opts.adapter or state.opts.picker,
             format_item = function(it)
                 return string.format("[%s] %s role=%s (%s)", it.status or "", it.branch or it.path or "", it.role or "", it.provider or "")
             end,
@@ -228,13 +341,32 @@ end
 function M.pick(opts)
     opts = opts or {}
     opts.adapter = opts.adapter or state.opts.picker
+    opts.ui_select = opts.ui_select or state.opts.ui_select
+    opts.ui_input = opts.ui_input or state.opts.ui_input
     return require("muxgrove.picker").open(opts)
+end
+
+function M.new(opts, cb)
+    opts = vim.tbl_extend("force", {}, opts or {})
+    opts.adapter = opts.adapter or state.opts.picker
+    opts.ui_select = opts.ui_select or state.opts.ui_select
+    opts.ui_input = opts.ui_input or state.opts.ui_input
+    return require("muxgrove.picker").prompt_create(opts, cb)
 end
 
 function M.actions(opts)
     opts = opts or {}
-    local p = require("muxgrove.picker")._Session.new(opts)
-    client.list({ scope = opts.scope or "project" }, function(err, res)
+    local scope = opts.scope or "project"
+    local p = require("muxgrove.picker")._Session.new({
+        scope = scope,
+        adapter = opts.adapter or state.opts.picker,
+        ui_select = opts.ui_select or state.opts.ui_select,
+        ui_input = opts.ui_input or state.opts.ui_input,
+        notify = opts.notify,
+        api = opts.api,
+        actions = opts.actions,
+    })
+    client.list({ scope = scope, tag = false }, function(err, res)
         if err then
             notify("list failed: " .. err.message, vim.log.levels.ERROR)
             return
@@ -244,13 +376,15 @@ function M.actions(opts)
             notify("no workspaces to act on")
             return
         end
-        vim.ui.select(ws, {
+        p:select(ws, {
             prompt = "Select workspace for actions",
+            kind = "muxgrove_actions",
             format_item = require("muxgrove.picker").format_item,
         }, function(choice)
-            if choice then p:item_actions(choice) end
+            if choice then p:item_actions(choice, { from_picker = false }) end
         end)
-    end, { tag = "muxgrove:actions" })
+    end)
+    return p
 end
 
 function M.edit_in_worktree(opts, cb)
@@ -258,6 +392,31 @@ function M.edit_in_worktree(opts, cb)
 end
 
 function M.diff_worktree(opts, cb)
+    opts = opts or {}
+    if not opts.workspace_id or opts.workspace_id == "" then
+        if opts.interactive == false then
+            local err = { code = "invalid_input", message = "diff requires workspace_id" }
+            notify("diff failed: " .. err.message, vim.log.levels.ERROR)
+            if cb then cb(err) end
+            return
+        end
+        M.pick_workspace({
+            prompt = "Select workspace to diff against",
+            scope = opts.scope,
+            socket = opts.socket,
+            ui_select = opts.ui_select,
+            adapter = opts.adapter,
+        }, function(w)
+            if not w then
+                notify("diff cancelled", vim.log.levels.INFO)
+                if cb then cb(nil, { cancelled = true }) end
+                return
+            end
+            local o = vim.tbl_extend("force", opts, { workspace_id = w.workspace_id })
+            require("muxgrove.files").diff_with_worktree(o, cb)
+        end)
+        return
+    end
     return require("muxgrove.files").diff_with_worktree(opts, cb)
 end
 

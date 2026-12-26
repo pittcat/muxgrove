@@ -258,13 +258,20 @@ conflicts become `unknown`.
 
 ## Neovim plugin highlights
 
-- `:MuxGrove`, `:MuxGroveGlobal`, `:MuxGroveNew [branch]` (create + open), `:MuxGroveLast`,
-  `:MuxGroveActions`, `:MuxGroveWaiting`, `:MuxGroveDiff <id>`, `:MuxGroveStop <id>`,
-  `:MuxGroveRemove <id>`.
-- Picker adapters: built-in `vim.ui.select` (zero third-party Lua dependencies), Snacks,
-  and fzf-lua (`fzf_exec`). Picker entries cover scope toggle, new worktree, register
-  current project, last, waiting agents and refresh. Selections use item tables /
-  workspace IDs, never parsing display strings.
+- `:MuxGrove`, `:MuxGroveGlobal`, `:MuxGroveNew [branch]` (unified create flow: branch,
+  start point, template, optional task prompt, then open), `:MuxGroveLast`,
+  `:MuxGroveActions`, `:MuxGroveWaiting`, `:MuxGroveDiff [id]`, `:MuxGroveStop [id]`,
+  `:MuxGroveRemove [id]`. Omitting `<id>` opens an interactive workspace selector;
+  errors, preflight blocks, cancels and completions all notify via `vim.notify`.
+- Picker adapters: built-in `vim.ui.select` (zero third-party Lua dependencies), Snacks
+  (preview disabled via `select` preset + no-op previewer, highlight-formatted rows),
+  and fzf-lua (window title, keybind header, aligned columns with shortened paths,
+  distinct `[action]` prefix, `no_hide = true`). fzf-lua keys: `enter`/`ctrl-o` open,
+  `ctrl-b` background open, `ctrl-p` pin/unpin, `ctrl-s` stop, `ctrl-d` remove,
+  `ctrl-f` diff, `ctrl-a` item actions, `ctrl-x` toggle scope, `ctrl-r` refresh
+  (scope/refresh reuse the window and preserve the search query). Menus and
+  confirmations follow `picker` / `adapter` and honor `ui_select` / `ui_input`.
+  Selections use item tables / workspace IDs, never parsing display strings.
 - Cross-worktree file continuity connects only to Neovim RPC addresses registered
   by MuxGrove on binding-verified panes. Missing files and symlink escapes never
   open a new file. Unsaved source buffers are never touched; diff buffers are

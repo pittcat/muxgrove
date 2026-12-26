@@ -32,28 +32,9 @@ cmd("MuxGroveLast", function()
     require("muxgrove").last()
 end)
 
-local function create_and_open(branch)
-    local mg = require("muxgrove")
-    mg.create({ branch = branch }, function(err, res)
-        if err then
-            vim.notify("create failed: " .. (err.message or tostring(err)), vim.log.levels.ERROR)
-            return
-        end
-        mg.open({ workspace_id = res.workspace_id })
-    end)
-end
-
 cmd("MuxGroveNew", function(args)
     local branch = args.args ~= "" and args.args or nil
-    if branch then
-        create_and_open(branch)
-    else
-        vim.ui.input({ prompt = "New branch name: " }, function(b)
-            if b and b ~= "" then
-                create_and_open(b)
-            end
-        end)
-    end
+    require("muxgrove").new({ branch = branch })
 end, { nargs = "?" })
 
 cmd("MuxGroveActions", function()
@@ -65,19 +46,25 @@ cmd("MuxGroveWaiting", function()
 end)
 
 cmd("MuxGroveStop", function(args)
-    if args.args ~= "" then
-        require("muxgrove").stop({ workspace_id = args.args })
+    local opts = {}
+    if args.args and args.args ~= "" then
+        opts.workspace_id = args.args
     end
-end, { nargs = 1 })
+    require("muxgrove").stop(opts)
+end, { nargs = "?" })
 
 cmd("MuxGroveRemove", function(args)
-    if args.args ~= "" then
-        require("muxgrove").remove({ workspace_id = args.args })
+    local opts = {}
+    if args.args and args.args ~= "" then
+        opts.workspace_id = args.args
     end
-end, { nargs = 1 })
+    require("muxgrove").remove(opts)
+end, { nargs = "?" })
 
 cmd("MuxGroveDiff", function(args)
-    if args.args ~= "" then
-        require("muxgrove").diff_worktree({ workspace_id = args.args })
+    local opts = {}
+    if args.args and args.args ~= "" then
+        opts.workspace_id = args.args
     end
-end, { nargs = 1 })
+    require("muxgrove").diff_worktree(opts)
+end, { nargs = "?" })

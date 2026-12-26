@@ -74,8 +74,16 @@ Neovim setup (optional; defaults work without it): >
     -- socket = nil,       -- explicit tmux socket; default uses TMUX or private socket
     -- state_dir = nil,    -- SQLite + locks directory
     -- picker = "auto",    -- "auto" (Snacks -> fzf-lua -> builtin) or "builtin" / "snacks" / "fzf-lua"
+    -- ui_select = nil,    -- optional custom vim.ui.select-like fn for menus/confirmations
+    -- ui_input = nil,     -- optional custom vim.ui.input-like fn for prompts
+    -- new_background = nil, -- optional default for picker "New worktree" open policy
   })
 <
+If your fzf-lua setup loads the `hide` profile (e.g. `fzf-vim` profile), configure
+`no_hide = true` (top-level or under `defaults`) in `fzf-lua.setup()` so `<Esc>`
+aborts instead of hiding without callback. MuxGrove's own fzf-lua windows always
+pass `no_hide = true` and its menus invoke callbacks on `<Esc>` / `<C-c>`.
+
 No keymaps are created by default; no tmux or git commands run on plugin load.
 
 ==============================================================================
@@ -83,15 +91,39 @@ No keymaps are created by default; no tmux or git commands run on plugin load.
 
 :MuxGrove [global]      Open async picker (current project or global scope).
 :MuxGroveGlobal         Open picker in global scope.
-:MuxGroveNew [branch]   Create branch + worktree and open (prompts if no branch).
+:MuxGroveNew [branch]   Unified interactive create flow: branch (skipped when
+                        given), optional start point, template (Default + builtins
+                        + project/user custom TOML templates), optional task
+                        prompt. Creates with `--no-open` then opens foreground by
+                        default (uses same flow as picker's "+ New worktree...").
 :MuxGroveLast           Return requesting client to previous location.
-:MuxGroveActions        Pick a workspace then open/background/pin/stop/remove.
+:MuxGroveActions        Pick a workspace then choose open/open background/pin/
+                        diff/stop/remove via the configured picker adapter.
 :MuxGroveWaiting        Pick from agents waiting for input and focus that pane.
-:MuxGroveStop {id}      Two-step stop with confirmation prompt.
-:MuxGroveRemove {id}    Two-step remove with impact preview and confirmation.
-:MuxGroveDiff {id}      Read-only diff of current buffer vs same relative file in
-                        workspace {id} (two `nofile` readonly scratch buffers).
-:checkhealth muxgrove   Diagnose binary presence, protocol match and dependencies.
+:MuxGroveStop [id]      Two-step stop with confirmation prompt. Without {id}
+                        (nargs=?) opens a workspace selector first.
+:MuxGroveRemove [id]    Two-step remove with impact preview and confirmation.
+                        Without {id} opens a workspace selector first.
+:MuxGroveDiff [id]      Read-only diff of current buffer vs same relative file in
+                        workspace {id} (two named, syntax-highlighted `nofile`
+                        readonly scratch buffers). Without {id} opens a
+                        workspace selector first.
+
+`MuxGroveStop` / `MuxGroveRemove` / `MuxGroveDiff` report failures, preflight
+blocks (with reasons) and cancel/success outcomes via `vim.notify` by default.
+
+fzf-lua main picker keys (workspaces first, `[action]` entries below, hidden
+index field before tab delimiter, aligned columns):
+  `enter` / `ctrl-o`  open foreground
+  `ctrl-b`            open in background (keeps picker open, refreshes in place)
+  `ctrl-p`            pin / unpin (refreshes in place)
+  `ctrl-s`            stop selected workspace (confirmation, then refreshes list)
+  `ctrl-d`            remove selected workspace (confirmation, then refreshes)
+  `ctrl-f`            diff current buffer against selected workspace
+  `ctrl-a`            item actions menu
+  `ctrl-x`            toggle project/global scope (same window, keeps query)
+  `ctrl-r`            refresh list (same window, keeps query)
+`<Esc>` aborts cleanly. `Session:close()` closes open fzf/snacks windows.
 
 ==============================================================================
 4. Lua API                                                          *muxgrove-api*
@@ -101,12 +133,23 @@ a request tag are dropped before invoking callbacks.
 
 `require("muxgrove").pick({ scope = "project"|"global", adapter = "auto" })`
 `require("muxgrove").open({ workspace_id = id, background = false, task = "..." })`
-`require("muxgrove").create({ branch = b, start = "HEAD", template = "claude" })`
+`require("muxgrove").create({ branch = b, start = "HEAD", template = "claude", no_open = true })`
+`require("muxgrove").new({ branch = b?, start = s?, template = t?, task = text?, background = false }, cb)`
+  Shared interactive create flow (`branch` prompt skipped when provided; pass
+  `interactive = false` to skip remaining prompts and use given fields).
+`require("muxgrove").pick_workspace({ scope = "project", prompt = "..." }, cb)`
 `require("muxgrove").last()`
-`require("muxgrove").stop({ workspace_id = id, confirm = function(pf) return true end })`
-`require("muxgrove").remove({ workspace_id = id, confirm = function(pf) return false end })`
+`require("muxgrove").stop({ workspace_id = id, confirm = ..., ui_select = ... })`
+`require("muxgrove").remove({ workspace_id = id, confirm = ..., ui_select = ... })`
   In `confirm(preflight, done)` return a boolean synchronously or call `done(bool)`.
-  Cancel always makes zero destructive calls.
+  Cancel always makes zero destructive calls. `opts.workspace_id` may be omitted
+  to pick interactively (`interactive = false` forces strict input validation).
+  Default callbacks notify errors (ERROR), cancel (INFO) and success (INFO).
+
+`client.list(opts, cb)`: default generation-dedup tag is
+`"muxgrove:list:" .. scope` (plus `opts.project` if set) so concurrent project and
+global queries never cancel each other. Pass `opts.tag = "custom"` for custom
+dedup or `opts.tag = false` to disable tag dedup.
 
 `require("muxgrove").edit_in_worktree({ workspace_id = id, file = path, line = n }, cb)`
   Resolves the relative file in target worktree, verifies existence and that
