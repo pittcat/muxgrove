@@ -22,6 +22,10 @@ local function resolve_adapter(preferred)
     if ok_snacks and type(snacks_p) == "table" and type(snacks_p.pick) == "function" then
         return "snacks"
     end
+    local ok_fzf, fzf = pcall(require, "fzf-lua")
+    if ok_fzf and type(fzf) == "table" and type(fzf.fzf_exec) == "function" then
+        return "fzf-lua"
+    end
     return "builtin"
 end
 
@@ -83,6 +87,7 @@ function Session:build_entries(list_result)
     local pseudo = {
         { _kind = "action", _action = "toggle_scope", label = scope_label },
         { _kind = "action", _action = "new", label = "+ New worktree..." },
+        { _kind = "action", _action = "register", label = "+ Register current project" },
         { _kind = "action", _action = "last", label = "Return to previous location (last)" },
         { _kind = "action", _action = "waiting", label = "Show waiting agents" },
         { _kind = "action", _action = "refresh", label = "Refresh list" },
@@ -136,6 +141,34 @@ function Session:show_entries(cb)
                     end
                 end,
             })
+            return
+        end
+    end
+    if self.adapter == "fzf-lua" then
+        local ok, fzf = pcall(require, "fzf-lua")
+        if ok and type(fzf.fzf_exec) == "function" then
+            local lines = {}
+            local by_line = {}
+            for _, e in ipairs(entries) do
+                local line = format_item(e)
+                table.insert(lines, line)
+                by_line[line] = e
+            end
+            fzf.fzf_exec(lines, {
+                prompt = string.format("MuxGrove (%s)> ", self.scope),
+                actions = {
+                    ["default"] = function(selected)
+                        if self.closed or type(selected) ~= "table" then
+                            return
+                        end
+                        local entry = by_line[selected[1]]
+                        if entry then
+                            self:on_choice(entry)
+                        end
+                    end,
+                },
+            })
+            if cb then cb(nil, self) end
             return
         end
     end
@@ -219,6 +252,15 @@ function Session:run_action(action)
         self:refresh()
     elseif action == "new" then
         self.prompt_new()
+    elseif action == "register" then
+        client.project_add(vim.fn.getcwd(), function(err)
+            if err then
+                self.notify("register failed: " .. (err.message or tostring(err)), vim.log.levels.ERROR)
+                return
+            end
+            self.notify("Registered current project")
+            self:refresh()
+        end)
     elseif action == "last" then
         self.api.last({}, function(err)
             if err then self.notify("last failed: " .. err.message, vim.log.levels.ERROR) end

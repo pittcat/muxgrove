@@ -6,7 +6,7 @@ local M = {}
 ---@param opts table|nil { binary=string, socket=string, state_dir=string }
 function M.diagnose(opts)
     opts = opts or {}
-    local bin = opts.binary or client.get_opts().binary or "muxgrove"
+    local bin = client.resolve_binary(opts.binary or client.get_opts().binary)
     local issues = {}
     local hints = {}
     local ok = true
@@ -20,7 +20,7 @@ function M.diagnose(opts)
     end
 
     if vim.fn.executable(bin) ~= 1 and not (bin:find("/") and vim.fn.filereadable(bin) == 1) then
-        issue("muxgrove CLI not found: " .. bin, "Install muxgrove with `go install ./cmd/muxgrove` or `go build -o ~/.local/bin/muxgrove ./cmd/muxgrove`, or set opts.binary to its path.")
+        issue("muxgrove CLI not found: " .. bin, "Install muxgrove with `./scripts/install.sh` (`make install`) or `go build -o ~/.local/bin/muxgrove ./cmd/muxgrove`, or set opts.binary to its path.")
         return { ok = false, issues = issues, hints = hints }
     end
 

@@ -41,19 +41,39 @@ Requirements:
 - Optional: Claude Code and Codex CLIs for agent tasks/resume. Login is only
   needed when you actually run an agent, never for plain worktree browsing.
 
-Build CLI from repository root: >
-  go build -o ~/.local/bin/muxgrove ./cmd/muxgrove
+Install script builds the CGO-free CLI and installs bash/zsh/fish completions into
+PREFIX (default `~/.local`): >
+  ./scripts/install.sh                     " or: make install PREFIX=~/.local
+  ./scripts/install.sh --prefix /usr/local
+  ./scripts/install.sh --local             " or: make build -> writes ./muxgrove
 <
-Install Neovim plugin: add this repository root to `runtimepath` with your
-plugin manager (or clone the repo and set `vim.opt.rtp:prepend(path)`), and put
-`muxgrove` binary on PATH (or pass `binary` in setup). Run `:checkhealth muxgrove`.
+`--local` builds `./muxgrove` at the repository root for Neovim plugin use. Also
+available: `go build -o ~/.local/bin/muxgrove ./cmd/muxgrove` and (inside a clone)
+`go install ./cmd/muxgrove`.
+
+Prebuilt release archives (`muxgrove_<version>_<os>_<arch>.tar.gz` from GitHub
+Releases) bundle top-level `muxgrove`, `completions/` and `plugin/`, `lua/`, `doc/`,
+`templates/`. Either put the unpacked root on `runtimepath` directly (bundled binary
+is auto-discovered), or copy its binary/completions without Go via: >
+  ./scripts/install.sh --from-dir ./muxgrove_<version>_<os>_<arch> --prefix ~/.local
+<
+lazy.nvim example (auto-builds repo-local binary): >
+  {
+    "pittcat/muxgrove",
+    build = "./scripts/install.sh --local",
+    config = function() require("muxgrove").setup({}) end,
+  }
+<
+Install Neovim plugin manually: add this repository root (or release root) to
+`runtimepath`. Binary resolution: explicit `binary` option -> executable `./muxgrove`
+next to `lua/` (repo/release root) -> `"muxgrove"` on PATH. Run `:checkhealth muxgrove`.
 
 Neovim setup (optional; defaults work without it): >
   require("muxgrove").setup({
-    binary = "muxgrove",
+    -- binary = "muxgrove", -- explicit override; default auto-detects bundled binary
     -- socket = nil,       -- explicit tmux socket; default uses TMUX or private socket
     -- state_dir = nil,    -- SQLite + locks directory
-    -- picker = "auto",    -- "builtin", "snacks", "fzf-lua" (builtin fallback always works)
+    -- picker = "auto",    -- "auto" (Snacks -> fzf-lua -> builtin) or "builtin" / "snacks" / "fzf-lua"
   })
 <
 No keymaps are created by default; no tmux or git commands run on plugin load.

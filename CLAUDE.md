@@ -24,6 +24,8 @@ integrations/               tmux popup 配置与 agent hooks 接入说明
 tests/                      Go 集成测试（全部使用临时隔离 tmux socket 与 HOME/XDG）与 support 夹具
 spec/muxgrove/              Plenary Busted Lua 单元测试
 doc/muxgrove.txt            Vim help 文档
+scripts/install.sh          编译/安装 CLI 与补全（--local 就地构建、--from-dir 用预编译包）
+Makefile                    build / install / test / test-lua / lint 包装脚本
 ```
 
 ## 不可违反的安全规则（KTD3 / Verification Contract）
@@ -40,6 +42,8 @@ doc/muxgrove.txt            Vim help 文档
 go vet ./...
 go test -race -count=1 ./...
 go build -o /tmp/muxgrove ./cmd/muxgrove
+make build          # 用脚本在仓库根目录生成 ./muxgrove（make clean 清理）
+make install PREFIX=/tmp/mg-prefix
 
 # Lua 单元测试（需要 plenary.nvim 路径通过 PLENARY_PATH 或默认 lazy 路径提供）
 nvim --headless -u spec/minimal_init.lua --noplugin -i NONE \

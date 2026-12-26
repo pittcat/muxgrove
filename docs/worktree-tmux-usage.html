@@ -1,0 +1,1556 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>worktree-tmux.nvim 使用指南</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="worktree-tmux.nvim 的中文使用指南：一页说明五个 Neovim 命令、推荐的 leader+w 键位、Git worktree 与 tmux 窗口的对应方式、创建流程、lazy.nvim 安装配置和排错前提。页面包含目录与窗口的对应关系图、可切换的命令详情、终端示例与明暗双主题，命令和配置片段可以一键复制。">
+<style>
+/*
+  Direction: a cool paper manual with a thin tmux-green accent.
+  Display: Iowan Old Style + Songti SC serif. Body: PingFang SC. Utility: SF Mono.
+  Layout: single measured column, wide only for the worktree-to-window diagram,
+  the command workbench, and the paired code cards. Both themes share tokens.
+*/
+:root {
+  color-scheme: light;
+  --bg: #F4F6F3;
+  --wash: #E7F0EA;
+  --surface: #FCFDFB;
+  --surface-2: #EDF1ED;
+  --ink: #16201B;
+  --muted: #57675E;
+  --line: #D4DED7;
+  --line-strong: #AEBFB4;
+  --accent: #0B7350;
+  --accent-ink: #064B34;
+  --accent-soft: #DFF0E6;
+  --accent-line: #9CCBB4;
+  --warn: #9A5A12;
+  --term-bg: #14201A;
+  --term-fg: #DCE9E0;
+  --term-muted: #8FA69A;
+  --term-accent: #78D6A8;
+  --term-line: #2B4035;
+  --shadow: 0 1px 2px rgba(18, 32, 26, .05), 0 10px 28px -16px rgba(18, 32, 26, .28);
+  --display: "Iowan Old Style", "Palatino Linotype", "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+  --sans: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", -apple-system, "Segoe UI", sans-serif;
+  --mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0D1411;
+    --wash: #12201A;
+    --surface: #131D18;
+    --surface-2: #18251E;
+    --ink: #E4EDE7;
+    --muted: #97ABA0;
+    --line: #27382F;
+    --line-strong: #3A5145;
+    --accent: #5FD3A0;
+    --accent-ink: #A7EBCB;
+    --accent-soft: #143225;
+    --accent-line: #2F6A50;
+    --warn: #E3A55E;
+    --term-bg: #09100C;
+    --term-fg: #DCE9E0;
+    --term-muted: #8BA095;
+    --term-accent: #78D6A8;
+    --term-line: #23352B;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 12px 30px -16px rgba(0, 0, 0, .7);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0D1411;
+  --wash: #12201A;
+  --surface: #131D18;
+  --surface-2: #18251E;
+  --ink: #E4EDE7;
+  --muted: #97ABA0;
+  --line: #27382F;
+  --line-strong: #3A5145;
+  --accent: #5FD3A0;
+  --accent-ink: #A7EBCB;
+  --accent-soft: #143225;
+  --accent-line: #2F6A50;
+  --warn: #E3A55E;
+  --term-bg: #09100C;
+  --term-fg: #DCE9E0;
+  --term-muted: #8BA095;
+  --term-accent: #78D6A8;
+  --term-line: #23352B;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 12px 30px -16px rgba(0, 0, 0, .7);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background-color: var(--bg);
+  background-image: linear-gradient(to bottom, var(--wash), var(--bg) 420px);
+  background-repeat: no-repeat;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.7;
+  -webkit-font-smoothing: antialiased;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+
+.wrap { width: 100%; max-width: 1120px; margin-inline: auto; }
+
+::selection { background: var(--accent-soft); color: var(--ink); }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+code {
+  font-family: var(--mono);
+  font-size: .86em;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: .1em .38em;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+kbd {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-bottom: 2px solid var(--line-strong);
+  border-radius: 5px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- top bar ---------- */
+
+.topbar { border-bottom: 1px solid var(--line); }
+.topbar-in {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block: 14px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ink);
+  text-decoration: none;
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+.brand-mark {
+  width: 9px; height: 9px;
+  background: var(--accent);
+  border-radius: 2px;
+}
+.ver {
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 5px;
+  line-height: 1.5;
+}
+.topbar-tools { display: flex; align-items: center; gap: 14px; }
+.env { font-family: var(--mono); font-size: 11.5px; color: var(--muted); letter-spacing: .04em; }
+.theme-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 12px/1 var(--sans);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 10px;
+  cursor: pointer;
+  transition: border-color .15s ease, color .15s ease, background-color .15s ease;
+}
+.theme-btn:hover { border-color: var(--accent-line); color: var(--accent-ink); }
+.theme-glyph {
+  width: 10px; height: 10px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+}
+
+/* ---------- main rhythm ---------- */
+
+main { padding-block: 40px 72px; }
+main > section + section { margin-top: 100px; }
+
+.eyebrow, .kicker {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  letter-spacing: .12em;
+  color: var(--accent);
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.eyebrow::before, .kicker::before {
+  content: "";
+  width: 18px; height: 1px;
+  background: var(--accent);
+  flex: none;
+}
+
+h1, h2 {
+  font-family: var(--display);
+  font-weight: 700;
+  letter-spacing: .005em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.sec-head { margin-bottom: 28px; }
+.sec-head h2 {
+  font-size: clamp(26px, 3.4vw, 40px);
+  line-height: 1.2;
+  margin: 10px 0 0;
+}
+.sec-lede {
+  margin: 12px 0 0;
+  max-width: 62ch;
+  color: var(--muted);
+  font-size: 15.5px;
+}
+
+/* ---------- hero ---------- */
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr);
+  gap: 48px;
+  align-items: center;
+  padding-top: 28px;
+}
+.hero h1 {
+  font-size: clamp(40px, 6.4vw, 72px);
+  line-height: 1.1;
+  margin: 16px 0 0;
+}
+.lede {
+  margin: 22px 0 0;
+  max-width: 34em;
+  font-size: clamp(15.5px, 1.5vw, 17.5px);
+  line-height: 1.75;
+  color: var(--ink);
+}
+.lede code { font-size: .84em; }
+.hero-meta {
+  margin: 20px 0 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  letter-spacing: .02em;
+  line-height: 1.9;
+}
+
+.term {
+  margin: 0;
+  min-width: 0;
+  background: var(--term-bg);
+  color: var(--term-fg);
+  border: 1px solid var(--term-line);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+}
+.term-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--term-line);
+}
+.tdot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--term-line);
+  flex: none;
+}
+.term-title {
+  margin-left: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--term-muted);
+}
+.term-body {
+  margin: 0;
+  padding: 18px 20px 20px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.95;
+  overflow-x: auto;
+  color: var(--term-fg);
+}
+.tl { display: block; white-space: pre; }
+.tp, .tc { color: var(--term-muted); }
+.tk { color: var(--term-accent); font-weight: 600; }
+.tok { color: var(--term-accent); font-weight: 600; }
+.tbar {
+  display: inline-block;
+  background: var(--term-accent);
+  color: var(--term-bg);
+  font-weight: 600;
+  border-radius: 3px;
+  padding: 0 6px;
+}
+
+/* ---------- mapping diagram ---------- */
+
+.map-wrap {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 22px;
+  box-shadow: var(--shadow);
+}
+.map-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) 88px minmax(0, .92fr);
+  padding-bottom: 10px;
+  margin-bottom: 14px;
+  border-bottom: 1px dashed var(--line);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: .06em;
+  color: var(--muted);
+}
+.pairs { display: grid; gap: 12px; }
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) 88px minmax(0, .92fr);
+  align-items: stretch;
+}
+.node {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.node-wt { border-left: 3px solid var(--line-strong); }
+.node-win { background: var(--surface-2); border-left: 3px solid var(--accent); }
+.node-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.node-label .branch {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink);
+  font-size: 12px;
+}
+.node-path, .node-win-name {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.node-win-name { color: var(--accent-ink); font-weight: 600; }
+.node-note { font-size: 12px; color: var(--muted); }
+.node.is-muted { background: transparent; border-left-color: var(--line-strong); color: var(--muted); }
+.node.is-muted .node-path, .node.is-muted .node-note { color: var(--muted); }
+
+.link { position: relative; display: flex; align-items: center; justify-content: center; }
+.link::before {
+  content: "";
+  position: absolute;
+  left: 4px; right: 6px; top: 50%;
+  height: 1px;
+  background: var(--line-strong);
+}
+.link::after {
+  content: "";
+  position: absolute;
+  right: 6px; top: calc(50% - 3px);
+  width: 6px; height: 6px;
+  border-top: 1px solid var(--line-strong);
+  border-right: 1px solid var(--line-strong);
+  transform: rotate(45deg);
+}
+.link span {
+  position: relative;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  background: var(--surface);
+  padding: 2px 6px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.rules {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  margin: 20px 0 0;
+  border-top: 1px solid var(--line);
+}
+.rule {
+  display: grid;
+  gap: 4px;
+  padding: 14px 18px 12px 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.rule dt {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: .08em;
+  color: var(--muted);
+}
+.rule dd { margin: 0; min-width: 0; }
+.rule dd code { font-size: 12px; }
+
+/* ---------- commands ---------- */
+
+.cmd-shell {
+  display: grid;
+  grid-template-columns: minmax(250px, .82fr) minmax(0, 1.18fr);
+  gap: 24px;
+  align-items: start;
+}
+.cmd-tabs { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.cmd-tab {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 11px 14px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.cmd-tab:hover { border-color: var(--line-strong); }
+.cmd-tab[aria-selected="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+.tab-key { flex: 0 0 90px; }
+.tab-key kbd { display: inline-block; font-size: 11px; padding: 2px 6px; }
+.cmd-tab[aria-selected="true"] kbd {
+  background: var(--surface);
+  border-color: var(--accent-line);
+  border-bottom-color: var(--accent);
+}
+.tab-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.tab-cmd {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.tab-desc { font-size: 12px; color: var(--muted); line-height: 1.5; }
+
+.cmd-panels { min-width: 0; }
+.cmd-panel {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 24px 26px;
+  box-shadow: var(--shadow);
+}
+.cmd-panel[hidden] { display: none !important; }
+.panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.panel-head h3 {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.panel-head .arg { font-size: 12.5px; font-weight: 400; color: var(--muted); margin-left: 4px; }
+.panel-head > div > p {
+  margin: 8px 0 0;
+  max-width: 48ch;
+  color: var(--muted);
+  font-size: 14px;
+}
+.copy {
+  flex: none;
+  font: 500 12px/1 var(--sans);
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color .15s ease, color .15s ease, background-color .15s ease;
+}
+.copy:hover { border-color: var(--accent-line); color: var(--accent-ink); }
+.copy.is-done {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent-ink);
+}
+
+.specs {
+  display: grid;
+  gap: 10px;
+  margin: 18px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.specs > div {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 10px;
+}
+.specs dt {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--accent);
+  padding-top: 2px;
+}
+.specs dd { margin: 0; font-size: 14px; min-width: 0; }
+
+.ticks {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.ticks li {
+  position: relative;
+  padding-left: 18px;
+  font-size: 14px;
+  min-width: 0;
+}
+.ticks li::before {
+  content: "";
+  position: absolute;
+  left: 2px; top: .68em;
+  width: 6px; height: 6px;
+  background: var(--accent);
+  border-radius: 1px;
+}
+
+.keys {
+  list-style: none;
+  margin: 18px 0 0;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 10px;
+}
+.keys li {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+  font-size: 14px;
+}
+.keys kbd { justify-self: start; }
+
+.sample {
+  margin: 16px 0 0;
+  padding: 12px 14px;
+  background: var(--term-bg);
+  color: var(--term-fg);
+  border: 1px solid var(--term-line);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.8;
+  overflow-x: auto;
+}
+.sample .sm { color: var(--term-muted); }
+.sample .sa { color: var(--term-accent); }
+
+.panel-link { margin: 18px 0 0; font-size: 13px; }
+.panel-link a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ---------- create flow ---------- */
+
+.steps {
+  list-style: none;
+  margin: 28px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 30px;
+}
+.step {
+  position: relative;
+  min-width: 0;
+  padding: 16px 0 26px;
+  border-top: 1px solid var(--line-strong);
+}
+.step::before {
+  content: "";
+  position: absolute;
+  top: -4px; left: 0;
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.step-n {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: .08em;
+  color: var(--accent);
+}
+.step h3 {
+  margin: 5px 0 4px;
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.step p {
+  margin: 0;
+  max-width: 42ch;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+.caveats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px 30px;
+  margin-top: 6px;
+}
+.caveat {
+  min-width: 0;
+  padding: 2px 0 2px 14px;
+  border-left: 2px solid var(--warn);
+}
+.caveat h3 {
+  margin: 0 0 5px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.caveat p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+/* ---------- setup ---------- */
+
+.setup-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+.code-card {
+  min-width: 0;
+  background: var(--term-bg);
+  color: var(--term-fg);
+  border: 1px solid var(--term-line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--term-line);
+}
+.code-head h3 {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: .02em;
+  color: var(--term-muted);
+}
+.code-head .copy {
+  background: transparent;
+  border-color: var(--term-line);
+  color: var(--term-fg);
+}
+.code-head .copy:hover { border-color: var(--term-accent); color: var(--term-accent); }
+.code-head .copy.is-done {
+  background: var(--term-accent);
+  border-color: var(--term-accent);
+  color: var(--term-bg);
+}
+.code-card pre {
+  margin: 0;
+  padding: 16px 16px 18px;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.8;
+  tab-size: 2;
+}
+.code-card code {
+  font-family: inherit;
+  font-size: inherit;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  color: inherit;
+  white-space: pre;
+}
+.code-card .tc { color: var(--term-muted); }
+.code-card .ts { color: var(--term-accent); }
+
+.subhead {
+  margin: 44px 0 14px;
+  font-family: var(--display);
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--ink);
+}
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+table {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+thead th {
+  text-align: left;
+  padding: 11px 16px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line-strong);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: .08em;
+  color: var(--muted);
+}
+tbody td {
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  color: var(--ink);
+}
+tbody tr:last-child td { border-bottom: 0; }
+tbody td:first-child code {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent-ink);
+  font-weight: 500;
+  white-space: nowrap;
+}
+tbody td:nth-child(2) code { white-space: nowrap; }
+
+/* ---------- checks ---------- */
+
+.check-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 36px;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.check {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  column-gap: 12px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.check::before {
+  content: "";
+  width: 8px; height: 8px;
+  margin-top: 8px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: 2px;
+}
+.check h3 {
+  grid-column: 2;
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.check p {
+  grid-column: 2;
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+.env-strip {
+  display: grid;
+  gap: 6px;
+  margin-top: 24px;
+  padding: 16px 18px;
+  background: var(--accent-soft);
+  border-left: 2px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+}
+.env-strip h3 {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--accent-ink);
+}
+.env-strip p {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+/* ---------- footer ---------- */
+
+.foot {
+  margin-top: 24px;
+  border-top: 1px solid var(--line);
+  padding-block: 22px 34px;
+}
+.foot-in {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 20px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* ---------- responsive ---------- */
+
+@media (max-width: 920px) {
+  .hero { grid-template-columns: 1fr; gap: 32px; padding-top: 12px; }
+  .hero h1 br { display: none; }
+  .cmd-shell { grid-template-columns: 1fr; gap: 18px; }
+  .setup-grid { grid-template-columns: 1fr; }
+  .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .caveats { grid-template-columns: 1fr; gap: 16px; }
+}
+
+@media (max-width: 720px) {
+  main { padding-block: 28px 56px; }
+  main > section + section { margin-top: 68px; }
+  .env { display: none; }
+  .map-wrap { padding: 16px; }
+  .map-cols { display: none; }
+  .pair { grid-template-columns: 1fr; }
+  .link { height: 38px; }
+  .link::before {
+    left: 50%; right: auto; top: 2px; bottom: 2px;
+    width: 1px; height: auto;
+  }
+  .link::after {
+    right: auto; left: calc(50% - 3px); top: auto; bottom: 2px;
+    transform: rotate(135deg);
+  }
+  .rules { grid-template-columns: 1fr; }
+  .rule { padding-right: 0; }
+  .steps { grid-template-columns: 1fr; }
+  .step { padding-bottom: 20px; }
+  .check-grid { grid-template-columns: 1fr; }
+  .cmd-panel { padding: 18px 18px 20px; }
+  .panel-head { flex-wrap: wrap; }
+  .panel-head .arg { display: block; margin-left: 0; }
+  .keys li { grid-template-columns: 78px minmax(0, 1fr); }
+  .specs > div { grid-template-columns: 64px minmax(0, 1fr); }
+  .term-body { padding: 14px 16px 16px; font-size: 11.5px; }
+  .sample { font-size: 11.5px; }
+  .sec-lede { font-size: 14.5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+</style>
+</head>
+
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="#top">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>worktree-tmux.nvim</span>
+      <span class="ver">v0.1.0</span>
+    </a>
+    <div class="topbar-tools">
+      <span class="env">中文使用指南</span>
+      <button class="theme-btn" id="themeBtn" type="button" aria-label="切换浅色或深色主题">
+        <span class="theme-glyph" aria-hidden="true"></span>
+        <span class="theme-label">深色</span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap" id="top">
+
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <p class="eyebrow">Neovim 插件 · 日常使用方式</p>
+      <h1 id="hero-title">一个 worktree，<br>一个 tmux 窗口。</h1>
+      <p class="lede">在 tmux 里打开 Neovim，在 Git 仓库中运行五个命令。创建 worktree 时，对应的 tmux 窗口会自动出现在专用的 <code>worktrees</code> 会话里。</p>
+      <p class="hero-meta">默认会话 worktrees · 默认目录 ~/worktrees · 默认异步创建</p>
+    </div>
+    <figure class="term" aria-label="终端示例：在 tmux 里打开 Neovim，运行 WorktreeCreate feature/auth，成功创建 wt-myapp-feature-auth 窗口。">
+      <div class="term-bar" aria-hidden="true">
+        <span class="tdot"></span><span class="tdot"></span><span class="tdot"></span>
+        <span class="term-title">tmux · nvim</span>
+      </div>
+      <pre class="term-body"><span class="tl"><span class="tp">$</span> nvim   <span class="tc"># 在 tmux 里，仓库 myapp 中</span></span>
+<span class="tl"><span class="tk">:WorktreeCreate</span> feature/auth</span>
+<span class="tl"> </span>
+<span class="tl"><span class="tok">✓</span> Created: wt-myapp-feature-auth</span>
+<span class="tl"> </span>
+<span class="tl"><span class="tbar">[worktrees]</span> 0:wt-myapp-feature-auth 1:main</span></pre>
+    </figure>
+  </section>
+
+  <section id="how" aria-labelledby="how-title">
+    <header class="sec-head">
+      <p class="kicker">工作方式</p>
+      <h2 id="how-title">目录和窗口，按同一个名字对应</h2>
+      <p class="sec-lede">每个 worktree 都落在固定目录里，并对应 <code>worktrees</code> 会话中的一个 tmux 窗口。分支名里的 <code>/</code> 会写成 <code>-</code>。</p>
+    </header>
+
+    <div class="map-wrap">
+      <div class="map-cols" aria-hidden="true">
+        <span>Git worktree · 磁盘目录</span>
+        <span></span>
+        <span>tmux window · 会话 worktrees</span>
+      </div>
+      <div class="pairs">
+        <div class="pair">
+          <article class="node node-wt is-muted">
+            <span class="node-label">主仓库 · <code class="branch">main</code></span>
+            <code class="node-path">~/dev/myapp</code>
+          </article>
+          <div class="link" aria-hidden="true"><span>不建窗口</span></div>
+          <article class="node node-win is-muted">
+            <span class="node-label">主仓库与 main / master</span>
+            <span class="node-note">不自动创建 tmux 窗口</span>
+          </article>
+        </div>
+
+        <div class="pair">
+          <article class="node node-wt">
+            <span class="node-label">worktree · <code class="branch">feature/auth</code></span>
+            <code class="node-path">~/worktrees/myapp-feature-auth</code>
+          </article>
+          <div class="link" aria-hidden="true"><span>自动创建</span></div>
+          <article class="node node-win">
+            <span class="node-label">tmux window</span>
+            <code class="node-win-name">wt-myapp-feature-auth</code>
+            <span class="node-note">工作目录 → 左侧 worktree</span>
+          </article>
+        </div>
+
+        <div class="pair">
+          <article class="node node-wt">
+            <span class="node-label">worktree · <code class="branch">fix/login</code></span>
+            <code class="node-path">~/worktrees/myapp-fix-login</code>
+          </article>
+          <div class="link" aria-hidden="true"><span>自动创建</span></div>
+          <article class="node node-win">
+            <span class="node-label">tmux window</span>
+            <code class="node-win-name">wt-myapp-fix-login</code>
+            <span class="node-note">工作目录 → 左侧 worktree</span>
+          </article>
+        </div>
+      </div>
+    </div>
+
+    <dl class="rules">
+      <div class="rule">
+        <dt>目录路径（默认）</dt>
+        <dd><code>~/worktrees/{repo}-{branch}</code></dd>
+      </div>
+      <div class="rule">
+        <dt>窗口名（默认模板）</dt>
+        <dd><code>wt-{repo}-{branch}</code></dd>
+      </div>
+      <div class="rule">
+        <dt>专用 tmux 会话</dt>
+        <dd><code>worktrees</code></dd>
+      </div>
+      <div class="rule">
+        <dt>命名转换</dt>
+        <dd><code>feature/auth</code> → <code>feature-auth</code></dd>
+      </div>
+    </dl>
+  </section>
+
+  <section id="commands" aria-labelledby="commands-title">
+    <header class="sec-head">
+      <p class="kicker">命令</p>
+      <h2 id="commands-title">五个命令覆盖日常操作</h2>
+      <p class="sec-lede">推荐的快捷键都挂在 <code>&lt;leader&gt;w</code> 前缀下，在 lazy.nvim 的 <code>keys</code> 里绑定即可。点击左侧命令查看参数与细节。</p>
+    </header>
+
+    <div class="cmd-shell">
+      <div class="cmd-tabs" role="tablist" aria-label="Worktree 命令" aria-orientation="vertical">
+        <button class="cmd-tab" id="tab-create" role="tab" aria-controls="panel-create" aria-selected="true" tabindex="0" type="button">
+          <span class="tab-key"><kbd>&lt;leader&gt;wc</kbd></span>
+          <span class="tab-main">
+            <span class="tab-cmd">:WorktreeCreate</span>
+            <span class="tab-desc">创建 worktree 与窗口</span>
+          </span>
+        </button>
+        <button class="cmd-tab" id="tab-jump" role="tab" aria-controls="panel-jump" aria-selected="false" tabindex="-1" type="button">
+          <span class="tab-key"><kbd>&lt;leader&gt;wj</kbd></span>
+          <span class="tab-main">
+            <span class="tab-cmd">:WorktreeJump</span>
+            <span class="tab-desc">选择并跳转到窗口</span>
+          </span>
+        </button>
+        <button class="cmd-tab" id="tab-list" role="tab" aria-controls="panel-list" aria-selected="false" tabindex="-1" type="button">
+          <span class="tab-key"><kbd>&lt;leader&gt;wl</kbd></span>
+          <span class="tab-main">
+            <span class="tab-cmd">:WorktreeList</span>
+            <span class="tab-desc">列表里跳转、删除、新建</span>
+          </span>
+        </button>
+        <button class="cmd-tab" id="tab-sync" role="tab" aria-controls="panel-sync" aria-selected="false" tabindex="-1" type="button">
+          <span class="tab-key"><kbd>&lt;leader&gt;ws</kbd></span>
+          <span class="tab-main">
+            <span class="tab-cmd">:WorktreeSync</span>
+            <span class="tab-desc">为缺失窗口补建</span>
+          </span>
+        </button>
+        <button class="cmd-tab" id="tab-delete" role="tab" aria-controls="panel-delete" aria-selected="false" tabindex="-1" type="button">
+          <span class="tab-key"><kbd>&lt;leader&gt;wd</kbd></span>
+          <span class="tab-main">
+            <span class="tab-cmd">:WorktreeDelete</span>
+            <span class="tab-desc">删除 worktree 与窗口</span>
+          </span>
+        </button>
+      </div>
+
+      <div class="cmd-panels">
+        <section class="cmd-panel" role="tabpanel" id="panel-create" aria-labelledby="tab-create" tabindex="0">
+          <div class="panel-head">
+            <div>
+              <h3>:WorktreeCreate <span class="arg">[branch] [base]</span></h3>
+              <p>创建 Git worktree，并在 <code>worktrees</code> 会话里打开对应窗口。</p>
+            </div>
+            <button class="copy" type="button" data-copy=":WorktreeCreate feature/auth">复制命令</button>
+          </div>
+          <dl class="specs">
+            <div>
+              <dt>branch</dt>
+              <dd>可省略。留空时弹出输入框询问分支名。</dd>
+            </div>
+            <div>
+              <dt>base</dt>
+              <dd>可省略。新分支从哪个分支起步，不填时跟随当前分支。</dd>
+            </div>
+          </dl>
+          <ul class="ticks">
+            <li>默认 <code>async = true</code>，在后台完成创建，不阻塞 Neovim。</li>
+            <li>分支不存在时用 <code>git worktree add -b</code> 新建；已存在时直接挂载到新目录。</li>
+            <li>目标窗口已存在时按 <code>on_duplicate_window</code> 处理。</li>
+          </ul>
+          <p class="panel-link"><a href="#create-flow">查看完整创建流程 ↓</a></p>
+        </section>
+
+        <section class="cmd-panel" role="tabpanel" id="panel-jump" aria-labelledby="tab-jump" tabindex="0" hidden>
+          <div class="panel-head">
+            <div>
+              <h3>:WorktreeJump</h3>
+              <p>用 fzf-lua 模糊搜索 worktree，选中后直接切到对应的 tmux 窗口。</p>
+            </div>
+            <button class="copy" type="button" data-copy=":WorktreeJump">复制命令</button>
+          </div>
+          <ul class="ticks">
+            <li>每行显示 <code>窗口名 ✓/✗ | 分支</code>：✓ 表示窗口已存在，✗ 表示还没建。</li>
+            <li>内部先切到 <code>worktrees</code> 会话，再选中目标窗口。</li>
+            <li>没有 fzf-lua 时自动退回 <code>vim.ui.select</code>。</li>
+          </ul>
+          <pre class="sample" aria-label="跳转选择器示例"><span class="sm">Worktree Jump&gt;</span>
+<span class="sa">wt-myapp-feature-auth</span> ✓ | feature/auth
+<span class="sa">wt-myapp-fix-login</span> ✗ | fix/login</pre>
+        </section>
+
+        <section class="cmd-panel" role="tabpanel" id="panel-list" aria-labelledby="tab-list" tabindex="0" hidden>
+          <div class="panel-head">
+            <div>
+              <h3>:WorktreeList</h3>
+              <p>打开可操作的 worktree 列表，跳转、删除、新建都在这里完成。</p>
+            </div>
+            <button class="copy" type="button" data-copy=":WorktreeList">复制命令</button>
+          </div>
+          <ul class="keys">
+            <li><kbd>Enter</kbd><span>跳转到选中的 worktree 窗口</span></li>
+            <li><kbd>Ctrl-D</kbd><span>删除选中的 worktree，先弹出确认</span></li>
+            <li><kbd>Ctrl-N</kbd><span>新建 worktree，输入分支名后创建</span></li>
+            <li><kbd>Ctrl-C</kbd><span>关闭列表，不做任何操作</span></li>
+          </ul>
+          <pre class="sample" aria-label="列表面板示例"><span class="sm">Worktree List&gt;  [Enter] Jump  |  [Ctrl-D] Delete  |  [Ctrl-N] Create  |  [Ctrl-C] Cancel</span>
+<span class="sa">wt-myapp-feature-auth</span> ✓ | feature/auth
+<span class="sa">wt-myapp-fix-login</span> ✗ | fix/login</pre>
+          <p class="panel-link">列表只展示非主仓库的 worktree，✓ / ✗ 表示对应窗口是否存在。</p>
+        </section>
+
+        <section class="cmd-panel" role="tabpanel" id="panel-sync" aria-labelledby="tab-sync" tabindex="0" hidden>
+          <div class="panel-head">
+            <div>
+              <h3>:WorktreeSync</h3>
+              <p>扫描所有 worktree，为还没有 tmux 窗口的补建窗口。</p>
+            </div>
+            <button class="copy" type="button" data-copy=":WorktreeSync">复制命令</button>
+          </div>
+          <ul class="ticks">
+            <li>跳过 <code>main</code> / <code>master</code> 分支，不为它们建窗口。</li>
+            <li>已有窗口的 worktree 保持不变，计入 <code>skipped</code>。</li>
+            <li>不会删除多余窗口，只负责补建缺口。</li>
+            <li>结束时提示创建与跳过的数量。</li>
+          </ul>
+          <pre class="sample" aria-label="同步结果示例"><span class="sm">&gt; :WorktreeSync</span>
+<span class="sa">Sync complete: created 1, skipped 2</span></pre>
+        </section>
+
+        <section class="cmd-panel" role="tabpanel" id="panel-delete" aria-labelledby="tab-delete" tabindex="0" hidden>
+          <div class="panel-head">
+            <div>
+              <h3>:WorktreeDelete <span class="arg">[path]</span></h3>
+              <p>删除 Git worktree，并关闭对应的 tmux 窗口。</p>
+            </div>
+            <button class="copy" type="button" data-copy=":WorktreeDelete">复制命令</button>
+          </div>
+          <dl class="specs">
+            <div>
+              <dt>path</dt>
+              <dd>可省略。不填时先打开选择器挑选 worktree。</dd>
+            </div>
+          </dl>
+          <ul class="ticks">
+            <li>确认框会列出分支、路径和将要关闭的 tmux 窗口。</li>
+            <li>确认后删除 worktree 目录，并删除对应的 tmux 窗口。</li>
+            <li>选择器只列出非主仓库的 worktree。</li>
+          </ul>
+          <pre class="sample" aria-label="删除确认示例"><span class="sm">Confirm Delete</span>
+Branch: feature/auth
+Path: ~/worktrees/myapp-feature-auth
+Will also delete: tmux window wt-myapp-feature-auth</pre>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <section id="create-flow" aria-labelledby="flow-title">
+    <header class="sec-head">
+      <p class="kicker">流程</p>
+      <h2 id="flow-title">:WorktreeCreate 实际做了什么</h2>
+      <p class="sec-lede">以 <code>:WorktreeCreate feature/auth</code> 为例。省略分支时先输入名字，随后按下面的顺序执行。</p>
+    </header>
+
+    <ol class="steps">
+      <li class="step">
+        <span class="step-n">01</span>
+        <h3>输入分支</h3>
+        <p>没给 <code>branch</code> 时弹出 nui 输入框；可同时指定基准分支 <code>base</code>。</p>
+      </li>
+      <li class="step">
+        <span class="step-n">02</span>
+        <h3>检查前提</h3>
+        <p>必须在 tmux 里、当前目录是 Git 仓库，分支名也要通过校验。</p>
+      </li>
+      <li class="step">
+        <span class="step-n">03</span>
+        <h3>算出路径与窗口名</h3>
+        <p>目录落在 <code>~/worktrees/myapp-feature-auth</code>，窗口名是 <code>wt-myapp-feature-auth</code>，并确保 <code>worktrees</code> 会话存在。</p>
+      </li>
+      <li class="step">
+        <span class="step-n">04</span>
+        <h3>git worktree add</h3>
+        <p>分支不存在就 <code>-b</code> 新建，已存在则直接挂载；如果窗口已存在，先按重复策略处理。</p>
+      </li>
+      <li class="step">
+        <span class="step-n">05</span>
+        <h3>同步忽略文件</h3>
+        <p><code>sync_ignored_files = true</code> 时，读取主仓库的 <code>.gitignore</code>，用 rsync 把被忽略的目录和文件（如 <code>node_modules</code>、<code>.env</code>）复制过去。</p>
+      </li>
+      <li class="step">
+        <span class="step-n">06</span>
+        <h3>打开 tmux 窗口</h3>
+        <p>在 <code>worktrees</code> 会话新建窗口，工作目录指向 worktree，然后提示 <code>Created: ...</code>。</p>
+      </li>
+    </ol>
+
+    <div class="caveats">
+      <div class="caveat">
+        <h3>窗口创建失败</h3>
+        <p>会自动删除刚创建的 worktree 并回滚，不留下半成品目录。</p>
+      </div>
+      <div class="caveat">
+        <h3>窗口已经存在</h3>
+        <p><code>overwrite</code> 先删旧窗口再建；<code>skip</code> 直接跳过；<code>ask</code> 在同步模式弹确认覆盖，在默认异步模式提示后结束。</p>
+      </div>
+      <div class="caveat">
+        <h3>主分支不参与</h3>
+        <p><code>:WorktreeSync</code> 跳过 <code>main</code> / <code>master</code>，列表也不展示主仓库本身。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="setup" aria-labelledby="setup-title">
+    <header class="sec-head">
+      <p class="kicker">安装与配置</p>
+      <h2 id="setup-title">装好之后，按需改几个开关</h2>
+      <p class="sec-lede">需要 Neovim ≥ 0.9、<code>tmux</code>、<code>git</code>，以及 plenary.nvim 和 nui.nvim；fzf-lua、snacks.nvim 可选，同步忽略文件需要 <code>rsync</code>。</p>
+    </header>
+
+    <div class="setup-grid">
+      <article class="code-card">
+        <div class="code-head">
+          <h3>lazy.nvim 安装</h3>
+          <button class="copy" type="button" data-copy-id="installCode">复制</button>
+        </div>
+        <pre><code id="installCode"><span class="tc">-- lazy.nvim 配置示例</span>
+{
+  <span class="ts">"pittcat/worktree-tmux.nvim"</span>,
+  dependencies = {
+    <span class="ts">"nvim-lua/plenary.nvim"</span>,   <span class="tc">-- 必需</span>
+    <span class="ts">"MunifTanjim/nui.nvim"</span>,    <span class="tc">-- 必需</span>
+    <span class="ts">"ibhagwan/fzf-lua"</span>,        <span class="tc">-- 推荐</span>
+    <span class="ts">"folke/snacks.nvim"</span>,       <span class="tc">-- 可选</span>
+  },
+  config = function()
+    require(<span class="ts">"worktree-tmux"</span>).setup({})
+  end,
+  keys = {
+    { <span class="ts">"&lt;leader&gt;wc"</span>, <span class="ts">"&lt;cmd&gt;WorktreeCreate&lt;cr&gt;"</span>, desc = <span class="ts">"Create Worktree"</span> },
+    { <span class="ts">"&lt;leader&gt;wj"</span>, <span class="ts">"&lt;cmd&gt;WorktreeJump&lt;cr&gt;"</span>, desc = <span class="ts">"Jump to Worktree"</span> },
+    { <span class="ts">"&lt;leader&gt;wd"</span>, <span class="ts">"&lt;cmd&gt;WorktreeDelete&lt;cr&gt;"</span>, desc = <span class="ts">"Delete Worktree"</span> },
+    { <span class="ts">"&lt;leader&gt;ws"</span>, <span class="ts">"&lt;cmd&gt;WorktreeSync&lt;cr&gt;"</span>, desc = <span class="ts">"Sync Worktrees"</span> },
+    { <span class="ts">"&lt;leader&gt;wl"</span>, <span class="ts">"&lt;cmd&gt;WorktreeList&lt;cr&gt;"</span>, desc = <span class="ts">"List Worktrees"</span> },
+  },
+}</code></pre>
+      </article>
+
+      <article class="code-card">
+        <div class="code-head">
+          <h3>最小 setup</h3>
+          <button class="copy" type="button" data-copy-id="configCode">复制</button>
+        </div>
+        <pre><code id="configCode"><span class="tc">-- 全部选项都有默认值，按需覆盖</span>
+require(<span class="ts">"worktree-tmux"</span>).setup({
+  session_name = <span class="ts">"worktrees"</span>,
+  worktree_base_dir = <span class="ts">"~/worktrees"</span>,
+  window_name_template = <span class="ts">"wt-{repo}-{branch}"</span>,
+  sync_ignored_files = true,
+  on_duplicate_window = <span class="ts">"ask"</span>,
+  async = true,
+})</code></pre>
+      </article>
+    </div>
+
+    <h3 class="subhead">常用配置项与默认值</h3>
+    <div class="table-wrap" role="region" aria-label="常用配置项与默认值，可横向滚动" tabindex="0">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">选项</th>
+            <th scope="col">默认值</th>
+            <th scope="col">说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>session_name</code></td>
+            <td><code>"worktrees"</code></td>
+            <td>存放所有 worktree 窗口的专用 tmux 会话名。</td>
+          </tr>
+          <tr>
+            <td><code>worktree_base_dir</code></td>
+            <td><code>"~/worktrees"</code></td>
+            <td>worktree 的存放根目录，可传字符串或函数。</td>
+          </tr>
+          <tr>
+            <td><code>window_name_template</code></td>
+            <td><code>"wt-{repo}-{branch}"</code></td>
+            <td>窗口名模板，可用 <code>{repo}</code>、<code>{branch}</code>、<code>{base}</code> 占位。</td>
+          </tr>
+          <tr>
+            <td><code>window_command</code></td>
+            <td><code>nil</code></td>
+            <td>新窗口启动时执行的命令；<code>nil</code> 表示打开空 shell。</td>
+          </tr>
+          <tr>
+            <td><code>sync_ignored_files</code></td>
+            <td><code>true</code></td>
+            <td>创建时按主仓库 <code>.gitignore</code> 复制被忽略的文件和目录，需要 rsync。</td>
+          </tr>
+          <tr>
+            <td><code>on_duplicate_window</code></td>
+            <td><code>"ask"</code></td>
+            <td>同名窗口已存在时的策略：<code>ask</code> / <code>overwrite</code> / <code>skip</code>。</td>
+          </tr>
+          <tr>
+            <td><code>async</code></td>
+            <td><code>true</code></td>
+            <td>创建流程放到后台执行，不阻塞 Neovim 界面。</td>
+          </tr>
+          <tr>
+            <td><code>ui.input</code></td>
+            <td><code>rounded · width 60</code></td>
+            <td>分支名输入框的边框、宽度和位置（nui.nvim）。</td>
+          </tr>
+          <tr>
+            <td><code>ui.confirm</code></td>
+            <td><code>rounded · width 40</code></td>
+            <td>确认覆盖、确认删除对话框的边框与宽度。</td>
+          </tr>
+          <tr>
+            <td><code>fzf_opts</code></td>
+            <td><code>prompt "Worktree Jump&gt; "</code></td>
+            <td>fzf-lua 选择器的提示符和窗口布局。</td>
+          </tr>
+          <tr>
+            <td><code>notify.use_snacks</code></td>
+            <td><code>true</code></td>
+            <td>有 snacks.nvim 时使用它的通知，否则退回 <code>vim.notify</code>。</td>
+          </tr>
+          <tr>
+            <td><code>log.level</code></td>
+            <td><code>"info"</code></td>
+            <td>日志级别：<code>trace</code> / <code>debug</code> / <code>info</code> / <code>warn</code> / <code>error</code>。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="checks" aria-labelledby="checks-title">
+    <header class="sec-head">
+      <p class="kicker">开始之前与排错</p>
+      <h2 id="checks-title">先确认前提，再跑一次健康检查</h2>
+    </header>
+
+    <div class="check-grid">
+      <article class="check">
+        <h3>在 tmux 里运行</h3>
+        <p>所有命令都会检查 <code>$TMUX</code>；不在 tmux 内会提示 “Must be run in tmux environment”。</p>
+      </article>
+      <article class="check">
+        <h3>当前目录是 Git 仓库</h3>
+        <p>不在仓库内会提示 “Current directory is not a git repository”。</p>
+      </article>
+      <article class="check">
+        <h3>依赖就位</h3>
+        <p>Neovim ≥ 0.9、<code>tmux</code>、<code>git</code>、<code>rsync</code>，以及 plenary.nvim、nui.nvim；fzf-lua 与 snacks.nvim 可选。</p>
+      </article>
+      <article class="check">
+        <h3>健康检查</h3>
+        <p>运行 <code>:checkhealth worktree-tmux</code>，核对 Neovim、tmux、git、依赖和当前配置。</p>
+      </article>
+    </div>
+
+    <div class="env-strip">
+      <h3>环境变量</h3>
+      <p><code>WORKTREE_LOG_LEVEL</code> 覆盖日志级别；<code>WORKTREE_ENV=production</code> 关闭调试输出，并把 <code>trace</code> / <code>debug</code> 降为 <code>info</code>。</p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span>worktree-tmux.nvim v0.1.0</span>
+    <span>依据仓库 README、命令实现与默认配置整理</span>
+  </div>
+</footer>
+
+<p class="sr-only" id="copyStatus" aria-live="polite"></p>
+
+<script>
+(function () {
+  var root = document.documentElement;
+
+  /* Theme toggle: follows the system until an explicit choice is saved. */
+  var themeBtn = document.getElementById("themeBtn");
+  var themeLabel = themeBtn.querySelector(".theme-label");
+  var mq = window.matchMedia("(prefers-color-scheme: dark)");
+
+  function currentTheme() {
+    return root.dataset.theme || (mq.matches ? "dark" : "light");
+  }
+  function syncThemeLabel() {
+    themeLabel.textContent = currentTheme() === "dark" ? "浅色" : "深色";
+  }
+
+  try {
+    var saved = localStorage.getItem("wt-guide-theme");
+    if (saved === "light" || saved === "dark") root.dataset.theme = saved;
+  } catch (e) {}
+
+  themeBtn.addEventListener("click", function () {
+    var next = currentTheme() === "dark" ? "light" : "dark";
+    root.dataset.theme = next;
+    try { localStorage.setItem("wt-guide-theme", next); } catch (e) {}
+    syncThemeLabel();
+  });
+  if (mq.addEventListener) mq.addEventListener("change", syncThemeLabel);
+  if (mq.addListener) mq.addListener(syncThemeLabel);
+  syncThemeLabel();
+
+  /* Command tabs with roving tabindex and arrow-key navigation. */
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
+  var panels = Array.prototype.slice.call(document.querySelectorAll('[role="tabpanel"]'));
+
+  function selectTab(tab) {
+    tabs.forEach(function (t) {
+      var on = t === tab;
+      t.setAttribute("aria-selected", on ? "true" : "false");
+      t.tabIndex = on ? 0 : -1;
+    });
+    panels.forEach(function (p) {
+      p.hidden = p.id !== tab.getAttribute("aria-controls");
+    });
+  }
+
+  tabs.forEach(function (tab, index) {
+    tab.addEventListener("click", function () { selectTab(tab); });
+    tab.addEventListener("keydown", function (event) {
+      var next = null;
+      if (event.key === "ArrowDown" || event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
+      else if (event.key === "ArrowUp" || event.key === "ArrowLeft") next = tabs[(index - 1 + tabs.length) % tabs.length];
+      else if (event.key === "Home") next = tabs[0];
+      else if (event.key === "End") next = tabs[tabs.length - 1];
+      if (next) {
+        event.preventDefault();
+        selectTab(next);
+        next.focus();
+      }
+    });
+  });
+
+  /* Copy buttons with a selection fallback. */
+  var status = document.getElementById("copyStatus");
+  var copyButtons = document.querySelectorAll("[data-copy], [data-copy-id]");
+
+  function fallbackCopy(text) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function markButton(btn, ok) {
+    var original = btn.dataset.label || btn.textContent;
+    btn.dataset.label = original;
+    btn.textContent = ok ? "已复制" : "请手动选择";
+    btn.classList.toggle("is-done", ok);
+    status.textContent = ok ? "已复制到剪贴板" : "复制失败，请手动选择文本";
+    window.clearTimeout(btn._copyTimer);
+    btn._copyTimer = window.setTimeout(function () {
+      btn.textContent = original;
+      btn.classList.remove("is-done");
+      status.textContent = "";
+    }, 1800);
+  }
+
+  Array.prototype.forEach.call(copyButtons, function (btn) {
+    btn.addEventListener("click", function () {
+      var text = btn.dataset.copy;
+      if (!text && btn.dataset.copyId) {
+        var source = document.getElementById(btn.dataset.copyId);
+        text = source ? source.textContent : "";
+      }
+      text = text || "";
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(
+          function () { markButton(btn, true); },
+          function () { markButton(btn, fallbackCopy(text)); }
+        );
+      } else {
+        markButton(btn, fallbackCopy(text));
+      }
+    });
+  });
+})();
+</script>
+
+</body>
+</html>

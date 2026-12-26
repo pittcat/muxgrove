@@ -32,29 +32,87 @@ MuxGrove **不依赖 workmux**。旧 `worktree-tmux` 插件文件、Rockspec 与
 
 ## 依赖与安装
 
-- 构建：Go 1.27+（运行二进制为纯 Go，CGO 无关）。
+- 构建：Go 1.27+（运行二进制为纯 Go，CGO 无关；用 release 预编译二进制安装时不需要 Go）。
 - 运行：git ≥ 2.31、tmux ≥ 3.3；Neovim ≥ 0.10（使用 Neovim 插件时）。
 - 可选：`claude`、`codex` 可执行文件。**普通浏览、创建、切换工作流无需登录 Agent。**
 
+### 脚本一键安装 CLI（推荐）
+
+仓库提供 `scripts/install.sh` 和 `Makefile` 封装编译、安装与补全生成：
+
+```bash
+# 从源码编译并安装到 ~/.local（含 bin/muxgrove 与 bash/zsh/fish 补全）
+./scripts/install.sh
+# 等价写法：make install（可指定 PREFIX=/usr/local 等）
+
+# 自定义安装前缀 / 目录 / 版本号
+./scripts/install.sh --prefix ~/.local
+./scripts/install.sh --bin-dir ~/bin --version v0.1.0
+./scripts/install.sh --no-completions   # 只装二进制，不生成补全
+
+# 卸载：删除对应前缀下的 bin/muxgrove 及 share 下补全文件即可，无其他写入
+```
+
+默认补全安装位置：`$PREFIX/share/bash-completion/completions/muxgrove`、
+`$PREFIX/share/zsh/site-functions/_muxgrove`、`$PREFIX/share/fish/vendor_completions.d/muxgrove.fish`
+（若 `$PREFIX` 非系统前缀，请确保对应的补全目录已加入 shell 加载路径）。
+
+也可以直接用 Go 工具链（在仓库克隆目录内，装入 `$GOBIN` 或 `$GOPATH/bin`）：
+
 ```bash
 go build -o ~/.local/bin/muxgrove ./cmd/muxgrove
+go install ./cmd/muxgrove
 # 发行包交叉构建（纯 Go 无 CGO）：
 CGO_ENABLED=0 go build -ldflags "-X muxgrove/internal/app.Version=v0.1.0" -o muxgrove ./cmd/muxgrove
 ```
 
-Neovim 插件将发行包根目录（或仓库根目录）加入 `runtimepath` 即可：
+### 使用 GitHub Release 预编译包（免装 Go）
+
+从 <https://github.com/pittcat/muxgrove/releases> 下载对应平台的
+`muxgrove_<version>_<os>_<arch>.tar.gz`（macOS `darwin`、Linux `linux`，架构 `arm64` / `amd64`）。
+解压后目录结构为顶层 `muxgrove` 二进制、`completions/`，以及 `plugin/`、`lua/`、`doc/`、`templates/` 等插件文件。
+
+两种用法任选其一：
+
+1. **直接当 Neovim 插件目录用**：把解压目录加入 `runtimepath`（或用 lazy.nvim 指向该目录）。插件会自动发现
+   同目录下可执行的 `./muxgrove`，无需再编译或配 `PATH`。
+2. **把 CLI 装到系统 PATH**：解压后运行脚本离线复制预编译二进制和自带补全（不调用 Go）：
+
+   ```bash
+   ./scripts/install.sh --from-dir ./muxgrove_<version>_<os>_<arch> --prefix ~/.local
+   ```
+
+### Neovim 插件配置（含 lazy.nvim）
+
+手动管理 `runtimepath`（把仓库根目录或 release 解压目录加入 `runtimepath`）：
 
 ```lua
 require("muxgrove").setup({
+  -- binary 省略时：若插件根目录有编译好的 ./muxgrove 自动用它，否则从 PATH 找 "muxgrove"
   binary = "muxgrove",
-  -- socket = nil, socket 省略时按上述规则解析
-  -- state_dir = nil, 默认 $XDG_DATA_HOME/muxgrove 或 ~/.local/share/muxgrove
+  -- picker = "auto",   -- "auto"（Snacks → fzf-lua → 内置）或 "builtin" / "snacks" / "fzf-lua"
+  -- socket = nil,      -- socket 省略时按上述规则解析
+  -- state_dir = nil,   -- 默认 $XDG_DATA_HOME/muxgrove 或 ~/.local/share/muxgrove
 })
 ```
 
+用 **lazy.nvim** 从 GitHub 安装（`build` 自动编译仓库内二进制，插件自动找到它，不要求用户全局配 `PATH`）：
+
+```lua
+{
+  "pittcat/muxgrove",
+  build = "./scripts/install.sh --local", -- 等价于 make build，产出仓库根目录 ./muxgrove
+  config = function()
+    require("muxgrove").setup({})
+  end,
+}
+```
+
+picker 适配器 `"auto"` 按顺序选择已安装的 Snacks picker → fzf-lua → 内置 `vim.ui.select`，也可显式指定 `picker` 锁定某一个。
+
 `:checkhealth muxgrove` 可检查二进制缺失、协议版本不符以及 tmux/git 依赖并给出修复提示。
 
-Shell 补全由 CLI 生成，支持 bash、zsh、fish：
+手动生成 Shell 补全（脚本已自动完成，一般无需手动执行）：
 
 ```bash
 muxgrove completion bash > ~/.local/share/bash-completion/completions/muxgrove
@@ -147,9 +205,10 @@ muxgrove template trust --project <project-id> --json
 
 ## Neovim 插件要点
 
-- 命令：`:MuxGrove`、`:MuxGroveGlobal`、`:MuxGroveNew`、`:MuxGroveLast`、`:MuxGroveActions`、
-  `:MuxGroveWaiting`、`:MuxGroveDiff <id>`、`:MuxGroveStop <id>`、`:MuxGroveRemove <id>`。
-- 无第三方插件时内置选择器即可创建、跳转、取消删除；旧请求晚返回不会覆盖新列表。
+- 命令：`:MuxGrove`、`:MuxGroveGlobal`、`:MuxGroveNew [branch]`（创建并打开）、`:MuxGroveLast`、
+  `:MuxGroveActions`、`:MuxGroveWaiting`、`:MuxGroveDiff <id>`、`:MuxGroveStop <id>`、`:MuxGroveRemove <id>`。
+- 选择器支持内置 `vim.ui.select`、Snacks 与 fzf-lua；picker 内建切换项目/全局范围、新建工作树、登记当前项目、
+  last 返回、等待 Agent 过滤与刷新动作；无第三方插件时内置选择器即可创建、跳转、取消删除，旧请求晚返回不会覆盖新列表。
 - `edit_in_worktree` 只连接受管且绑定匹配的 pane 上登记的本地 Neovim RPC；目标文件缺失或软链接越界时不新建
   文件（环境仍会正常打开）；目标文件较短时行号自动限制到末行；源缓冲区未保存内容完全不变。Diff 使用只读
   `nofile` 缓冲区。

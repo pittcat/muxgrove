@@ -33,8 +33,23 @@ function M.setup(opts)
     return state.opts
 end
 
+local source_file = debug.getinfo(1, "S").source:sub(2)
+local BUNDLED_BINARY = vim.fn.fnamemodify(source_file, ":p:h:h:h") .. "/muxgrove"
+
+function M.resolve_binary(bin)
+    if bin and bin ~= "" and bin ~= "muxgrove" then
+        return bin
+    end
+    if vim.fn.executable(BUNDLED_BINARY) == 1 then
+        return BUNDLED_BINARY
+    end
+    return "muxgrove"
+end
+
 function M.get_opts()
-    return vim.deepcopy(state.opts)
+    local opts = vim.deepcopy(state.opts)
+    opts.binary = M.resolve_binary(opts.binary)
+    return opts
 end
 
 local function socket_value(opts)
@@ -51,7 +66,7 @@ end
 ---@return string[] full argv array for vim.system (never a shell string)
 function M.build_argv(args, opts)
     opts = vim.tbl_extend("force", state.opts, opts or {})
-    local argv = { opts.binary or "muxgrove", "--json" }
+    local argv = { M.resolve_binary(opts.binary), "--json" }
     local sock = socket_value(opts)
     if sock and sock ~= "" then
         table.insert(argv, "--socket")

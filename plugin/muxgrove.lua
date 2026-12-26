@@ -32,14 +32,25 @@ cmd("MuxGroveLast", function()
     require("muxgrove").last()
 end)
 
+local function create_and_open(branch)
+    local mg = require("muxgrove")
+    mg.create({ branch = branch }, function(err, res)
+        if err then
+            vim.notify("create failed: " .. (err.message or tostring(err)), vim.log.levels.ERROR)
+            return
+        end
+        mg.open({ workspace_id = res.workspace_id })
+    end)
+end
+
 cmd("MuxGroveNew", function(args)
     local branch = args.args ~= "" and args.args or nil
     if branch then
-        require("muxgrove").create({ branch = branch })
+        create_and_open(branch)
     else
         vim.ui.input({ prompt = "New branch name: " }, function(b)
             if b and b ~= "" then
-                require("muxgrove").create({ branch = b })
+                create_and_open(b)
             end
         end)
     end
