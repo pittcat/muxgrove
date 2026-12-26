@@ -305,10 +305,14 @@ only the invoking client and `last` returns that client to its prior pane.
   and are never auto-deleted.
 
 
-Layout note: MuxGrove windows use `remain-on-exit = failed`. Quitting `nvim` or a
-shell normally (exit code 0) closes that pane immediately instead of leaving a
-dead `[exited]` pane; panes that exit non-zero stay dead for diagnosis. Reopening
-a managed window/session fills in missing role panes without restarting surviving
-ones. For path-reused external windows, panes are never modified.
+Layout note: editor-role panes run through a small shell fallback wrapper so
+quitting `nvim` (exit 0 or non-zero) returns to an interactive login shell in the
+worktree and keeps the tmux pane, window, and session alive (non-zero exit status
+is printed above the prompt). MuxGrove windows use `remain-on-exit = failed` for
+other panes: clean exit closes a non-editor pane immediately instead of leaving a
+dead `[exited]` pane, while non-zero exits stay dead for diagnosis. Reopening a
+managed window/session fills missing role panes without restarting surviving
+ones. Only an explicit `exit` of the fallback shell or `stop` tears down the
+environment. For path-reused external windows, panes are never modified.
 
 vim:tw=78:ts=8:ft=help:norl:

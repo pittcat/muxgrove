@@ -31,7 +31,26 @@ func paneCommandForClient(p template.ResolvedPane, c *Client) []string {
 			cmd[0] = full
 		}
 	}
+	if p.Role == "editor" {
+		cmd = editorShellFallbackCommand(cmd)
+	}
 	return cmd
+}
+
+func shellQuoteArg(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+}
+
+func editorShellFallbackCommand(cmd []string) []string {
+	if len(cmd) == 0 {
+		return cmd
+	}
+	parts := make([]string, 0, len(cmd))
+	for _, a := range cmd {
+		parts = append(parts, shellQuoteArg(a))
+	}
+	script := strings.Join(parts, " ") + "\nrc=$?\nif [ \"$rc\" -ne 0 ]; then printf '\\n[muxgrove] editor exited with status %s\\n' \"$rc\" >&2; fi\nexec \"${SHELL:-/bin/sh}\" -l"
+	return []string{"/bin/sh", "-c", script}
 }
 
 func paneCommand(p template.ResolvedPane) []string {
