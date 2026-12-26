@@ -91,6 +91,8 @@ require("muxgrove").setup({
   -- binary 省略时：若插件根目录有编译好的 ./muxgrove 自动用它，否则从 PATH 找 "muxgrove"
   binary = "muxgrove",
   -- picker = "auto",   -- "auto"（Snacks → fzf-lua → 内置）或 "builtin" / "snacks" / "fzf-lua"
+  -- placement = "window", -- "window"：跳转优先复用按路径匹配的已有 window，找不到则在当前 session 新建 window；
+                          -- "session"（省略默认）：每个工作树独立 session
   -- socket = nil,      -- socket 省略时按上述规则解析
   -- state_dir = nil,   -- 默认 $XDG_DATA_HOME/muxgrove 或 ~/.local/share/muxgrove
 })

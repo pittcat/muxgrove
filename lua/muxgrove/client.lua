@@ -81,6 +81,10 @@ function M.build_argv(args, opts)
         table.insert(argv, "--state-dir")
         table.insert(argv, opts.state_dir)
     end
+    if opts.placement and opts.placement ~= "" then
+        table.insert(argv, "--placement")
+        table.insert(argv, opts.placement)
+    end
     if opts.cwd and opts.cwd ~= "" then
         table.insert(argv, "--cwd")
         table.insert(argv, opts.cwd)
@@ -282,7 +286,7 @@ function M.open(opts, cb)
     if opts.resume then
         table.insert(args, opts.resume)
     end
-    M.request(args, cb, { tag = opts.tag })
+    M.request(args, cb, { tag = opts.tag, placement = opts.placement })
 end
 
 function M.last(opts, cb)
@@ -322,7 +326,7 @@ function M.create(opts, cb)
     if opts.task_role and opts.task_role ~= "" then
         vim.list_extend(args, { "--task-role", opts.task_role })
     end
-    M.request(args, cb, { tag = nil })
+    M.request(args, cb, { tag = nil, placement = opts.placement })
 end
 
 function M.project_add(path, cb)

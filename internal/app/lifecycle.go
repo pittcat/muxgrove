@@ -23,7 +23,11 @@ type EnvImpact struct {
 	WorkspaceID string   `json:"workspace_id"`
 	SessionID   string   `json:"session_id"`
 	SessionName string   `json:"session_name,omitempty"`
-	State       string   `json:"state"` // running, stale, unreachable, conflict
+	WindowID    string   `json:"window_id,omitempty"`
+	WindowName  string   `json:"window_name,omitempty"`
+	Generation  string   `json:"generation,omitempty"`
+	Scope       string   `json:"scope,omitempty"` // "session" or "window"
+	State       string   `json:"state"`           // running, stale, unreachable, conflict
 	Clients     []string `json:"clients"`
 	PaneCount   int      `json:"pane_count"`
 	Note        string   `json:"note,omitempty"`
@@ -59,7 +63,7 @@ func computePreflightDigest(p *PreflightResult) string {
 	// Digest excludes token and reasons order differences; hashes git status + identity + env binding states.
 	h := sha256Hex(fmt.Sprintf("%s|%s|%s|%s|%s|%t", p.WorkspaceID, p.Path, p.Branch, p.Status.Digest, p.Kind, p.Blocked))
 	for _, e := range p.Environments {
-		h = sha256Hex(h + fmt.Sprintf("|%s|%s|%s|%s", e.Socket, e.SessionID, e.State, e.WorkspaceID))
+		h = sha256Hex(h + fmt.Sprintf("|%s|%s|%s|%s|%s|%s", e.Socket, e.SessionID, e.WindowID, e.Generation, e.State, e.WorkspaceID))
 	}
 	return h
 }
@@ -154,6 +158,36 @@ func (s *Service) buildPreflight(ctx context.Context, st *store.Store, g *git.Gi
 		}
 	}
 
+	// Window-mode environments live inside shared sessions without DB session bindings;
+	// surface tagged windows as running environments so stop/remove see them safely.
+	winSockSet := map[string]bool{cctx.Socket: true}
+	for _, b := range bindings {
+		winSockSet[b.Socket] = true
+	}
+	for sock := range winSockSet {
+		wtc := tmux.NewClient(sock, cctx.Env)
+		wins, werr := tmux.ListManagedWindows(ctx, wtc)
+		if werr != nil {
+			continue
+		}
+		for _, w := range wins {
+			if w.WorkspaceID != ws.WorkspaceID {
+				continue
+			}
+			imp := EnvImpact{
+				Socket: sock, WorkspaceID: ws.WorkspaceID, SessionID: w.SessionID,
+				WindowID: w.ID, WindowName: w.Name, Generation: w.Generation,
+				Scope: "window", State: "running",
+				Clients: attachedClientsForWindow(ctx, wtc, w.ID), PaneCount: w.PaneCount,
+			}
+			p.Environments = append(p.Environments, imp)
+			if sock == cctx.Socket && p.TargetEnvironment == nil {
+				targetCopy := imp
+				p.TargetEnvironment = &targetCopy
+			}
+		}
+	}
+
 	if kind == "stop" {
 		if p.TargetEnvironment == nil {
 			p.Blocked = true
@@ -182,6 +216,21 @@ func (s *Service) buildPreflight(ctx context.Context, st *store.Store, g *git.Gi
 	}
 	p.Blocked = len(p.Reasons) > 0
 	return p, nil
+}
+
+func attachedClientsForWindow(ctx context.Context, tc *tmux.Client, windowID string) []string {
+	out, err := tc.RunChecked(ctx, "list-clients", "-F", "#{window_id}\t#{client_name}")
+	if err != nil {
+		return []string{}
+	}
+	res := []string{}
+	for _, line := range strings.Split(out, "\n") {
+		parts := strings.Split(line, "\t")
+		if len(parts) == 2 && parts[0] == windowID {
+			res = append(res, parts[1])
+		}
+	}
+	return res
 }
 
 func attachedClientsForSession(ctx context.Context, tc *tmux.Client, sessionID string) []string {
@@ -317,8 +366,38 @@ func handleStop(ctx context.Context, inv *Invocation) (any, []string, error) {
 		}
 	}
 
-	// Re-verify binding right before killing (hook may have changed tmux).
+	// Re-verify target right before killing (hook may have changed tmux).
 	tc := tmux.NewClient(inv.Ctx.Socket, inv.Ctx.Env)
+	if pFresh.TargetEnvironment.WindowID != "" {
+		targetWinID := pFresh.TargetEnvironment.WindowID
+		wins, werr := tmux.ListManagedWindows(ctx, tc)
+		if werr != nil {
+			return pFresh, nil, werr
+		}
+		var liveWin *tmux.ManagedWindowInfo
+		for i := range wins {
+			w := &wins[i]
+			if w.ID == targetWinID && w.WorkspaceID == ws.WorkspaceID {
+				if pFresh.TargetEnvironment.Generation == "" || w.Generation == pFresh.TargetEnvironment.Generation {
+					liveWin = w
+				}
+			}
+		}
+		if liveWin == nil {
+			return pFresh, nil, cli.NewError(cli.CodeConflict, "refusing to kill window: window verification failed", cli.ExitConflict)
+		}
+		clientsBefore := attachedClientsForWindow(ctx, tc, targetWinID)
+		panesBefore, _ := tmux.ListPanesInWindow(ctx, tc, targetWinID)
+		if _, err := tc.RunChecked(ctx, "kill-window", "-t", targetWinID); err != nil {
+			return pFresh, nil, cli.NewError(cli.CodeInternal, "kill-window failed: "+err.Error(), cli.ExitInternal)
+		}
+		return map[string]any{
+			"stopped": true, "workspace_id": ws.WorkspaceID, "window_id": targetWinID,
+			"session_id": liveWin.SessionID, "scope": "window",
+			"socket": inv.Ctx.Socket, "affected_clients": clientsBefore, "pane_count": len(panesBefore),
+			"worktree_preserved": true, "conversations_preserved": true,
+		}, nil, nil
+	}
 	binding, berr := st.GetBinding(ctx, ws.WorkspaceID, inv.Ctx.Socket)
 	if berr != nil || binding.Status != "active" {
 		return pFresh, nil, cli.NewError(cli.CodeConflict, "binding is no longer active on target socket; nothing stopped", cli.ExitConflict)

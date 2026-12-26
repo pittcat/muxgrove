@@ -134,3 +134,29 @@ describe("muxgrove.picker ID selection and builtin fallback", function()
         client_mod.open = old_open
     end)
 end)
+
+describe("muxgrove.client placement option", function()
+    after_each(function()
+        client.setup({ placement = "" })
+    end)
+
+    it("passes --placement from global setup and per-call override", function()
+        assert.is_false(vim.tbl_contains(client.build_argv({ "open", "w1" }), "--placement"))
+        client.setup({ placement = "window" })
+        local argv = client.build_argv({ "open", "w1" })
+        assert.is_true(vim.tbl_contains(argv, "--placement"))
+        assert.is_true(vim.tbl_contains(argv, "window"))
+
+        local captured
+        local old_system = vim.system
+        vim.system = function(a, o, cb)
+            captured = a
+            cb({ code = 0, stdout = '{"version":1,"ok":true,"result":{}}', stderr = "" })
+            return { kill = function() end }
+        end
+        client.open({ workspace_id = "w1", placement = "session" }, function() end)
+        vim.system = old_system
+        assert.is_true(vim.tbl_contains(captured, "--placement"))
+        assert.is_true(vim.tbl_contains(captured, "session"))
+    end)
+end)

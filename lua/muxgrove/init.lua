@@ -8,6 +8,7 @@ local state = {
     opts = {
         binary = "muxgrove",
         picker = "auto",
+        placement = nil, -- "window" or "session" (nil leaves CLI default session placement)
     },
 }
 

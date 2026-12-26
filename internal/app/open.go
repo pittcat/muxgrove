@@ -32,6 +32,9 @@ type OpenResult struct {
 	Path          string                `json:"path"`
 	SessionID     string                `json:"session_id"`
 	SessionName   string                `json:"session_name"`
+	WindowID      string                `json:"window_id,omitempty"`
+	WindowName    string                `json:"window_name,omitempty"`
+	External      bool                  `json:"external,omitempty"` // jumped to an existing window not managed by muxgrove
 	Template      string                `json:"template,omitempty"`
 	TaskDelivery  *agent.DeliveryResult `json:"task_delivery,omitempty"`
 	Panes         map[string]string     `json:"panes"`
@@ -224,6 +227,66 @@ func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *
 		}
 	}
 
+	var explicitFocusPane string
+	var externalPathReuse bool
+	if res.SessionID == "" && cctx.Placement == "window" {
+		winEnv, werr := tmux.ResolveWindowEnvironment(ctx, tc, ws.WorkspaceID)
+		if werr != nil {
+			return res, werr
+		}
+		switch {
+		case winEnv != nil:
+			res.Reused = true
+			res.SessionID = winEnv.SessionID
+			res.WindowID = winEnv.WindowID
+			res.WindowName = winEnv.WindowName
+			res.Generation = winEnv.Generation
+			res.Panes = winEnv.Panes
+			res.Template = tmplRes.Name
+			res.Phase = "window_reused"
+		default:
+			pt, perr := findPathReuseWindow(ctx, tc, ws.Path)
+			if perr != nil {
+				return res, cli.NewError(cli.CodeInternal, "path window lookup failed: "+perr.Error(), cli.ExitInternal)
+			}
+			if pt != nil {
+				res.Reused = true
+				res.External = true
+				res.SessionID = pt.SessionID
+				res.WindowID = pt.WindowID
+				res.Panes = pt.RolePanes
+				res.Phase = "path_reused"
+				explicitFocusPane = pt.PaneID
+				externalPathReuse = true
+				if n, err := tc.RunChecked(ctx, "display-message", "-p", "-t", pt.WindowID, "#{window_name}"); err == nil {
+					res.WindowName = strings.TrimSpace(n)
+				}
+			} else if hostSess := resolveCallerSessionID(ctx, tc, cctx); hostSess != "" {
+				gen := uuid.NewString()
+				winName := windowNameForWorkspace(ctx, st, ws)
+				winID, basePane, actualWinName, werr := tmux.CreateWindowInSession(ctx, tc, hostSess, winName, ws.Path, ws.WorkspaceID, gen, tmplRes.Env)
+				if werr != nil {
+					return res, &cli.AppError{
+						Code: cli.CodeInternal, Exit: cli.ExitInternal, Message: "failed to create tmux window: " + werr.Error(),
+						Phase: "tmux_window", Result: res, Cause: werr,
+					}
+				}
+				res.Created = true
+				res.SessionID = hostSess
+				res.WindowID = winID
+				res.WindowName = actualWinName
+				res.Generation = gen
+				res.Phase = "window_created"
+				if sn, err := tc.RunChecked(ctx, "display-message", "-p", "-t", hostSess, "#{session_name}"); err == nil {
+					res.SessionName = strings.TrimSpace(sn)
+				}
+				if lerr := runProvisionAndWindowLayout(ctx, cctx, tc, st, ws, tmplRes, winID, basePane, res); lerr != nil {
+					return res, lerr
+				}
+			}
+		}
+	}
+
 	if res.SessionID == "" {
 		// Also check for an existing live session carrying this workspace ID (e.g. DB lost or binding row deleted).
 		gen := uuid.NewString()
@@ -287,19 +350,21 @@ func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *
 		}
 	}
 
-	focusPane := ""
-	if tmplRes.FocusRole != "" {
-		focusPane = res.Panes[tmplRes.FocusRole]
+	focusPane := explicitFocusPane
+	if focusPane == "" {
+		if tmplRes.FocusRole != "" {
+			focusPane = res.Panes[tmplRes.FocusRole]
+		}
 	}
 	if focusPane == "" {
 		focusPane = pickFirstPane(res.Panes, "editor", "shell")
 	}
-	if task != nil && task.Task != "" && res.TaskDelivery == nil {
+	if task != nil && task.Task != "" && res.TaskDelivery == nil && !externalPathReuse {
 		if terr := s.deliverInitialTaskIfAny(ctx, cctx, st, ws, task, res); terr != nil {
 			return res, terr
 		}
 	}
-	res.Focus = performFocus(ctx, cctx, tc, st, res.SessionID, focusPane, background, explicitClient)
+	res.Focus = performFocus(ctx, cctx, tc, st, ws.WorkspaceID, res.SessionID, focusPane, background, explicitClient)
 	st.TouchWorkspaceOpened(ctx, ws.WorkspaceID)
 	res.AttachCommand = []string{"tmux", "-S", cctx.Socket, "attach-session", "-t", res.SessionID}
 	if res.Focus.Status == "switch_failed" {
@@ -337,7 +402,7 @@ func pickFirstPane(panes map[string]string, preferred ...string) string {
 	return panes[minK]
 }
 
-func performFocus(ctx context.Context, cctx *cli.Context, tc *tmux.Client, st *store.Store, sessionID, paneID string, background, explicitClient bool) FocusResult {
+func performFocus(ctx context.Context, cctx *cli.Context, tc *tmux.Client, st *store.Store, workspaceID, sessionID, paneID string, background, explicitClient bool) FocusResult {
 	focus := FocusResult{Requested: !background}
 	if background {
 		focus.Status = "not_requested"
@@ -369,7 +434,7 @@ func performFocus(ctx context.Context, cctx *cli.Context, tc *tmux.Client, st *s
 	// Update history only after a successful switch that changed position.
 	if fromSess != sessionID || fromPane != target {
 		_ = st.RecordVisit(ctx, &store.Visit{
-			Socket: cctx.Socket, ClientID: client, WorkspaceID: workspaceIDForSession(st, sessionID),
+			Socket: cctx.Socket, ClientID: client, WorkspaceID: workspaceID,
 			ToSessionID: sessionID, ToPaneID: paneID,
 			FromSession: fromSess, FromWindow: fromWin, FromPane: fromPane,
 		})
@@ -378,19 +443,6 @@ func performFocus(ctx context.Context, cctx *cli.Context, tc *tmux.Client, st *s
 	focus.Switched = true
 	focus.Target = target
 	return focus
-}
-
-func workspaceIDForSession(st *store.Store, sessionID string) string {
-	bs, err := st.ListBindings(context.Background(), "")
-	if err != nil {
-		return ""
-	}
-	for _, b := range bs {
-		if b.SessionID == sessionID && b.Status == "active" {
-			return b.WorkspaceID
-		}
-	}
-	return ""
 }
 
 func registerOpenHandlers(m map[string]HandlerFunc) {
@@ -550,7 +602,23 @@ func handleFocus(ctx context.Context, inv *Invocation) (any, []string, error) {
 	}
 	tc := tmux.NewClient(inv.Ctx.Socket, inv.Ctx.Env)
 	binding, err := st.GetBinding(ctx, ws.WorkspaceID, inv.Ctx.Socket)
-	if err != nil {
+	if err != nil || binding == nil {
+		if winEnv, werr := tmux.ResolveWindowEnvironment(ctx, tc, ws.WorkspaceID); werr == nil && winEnv != nil {
+			paneID := ""
+			if role != "" {
+				paneID = winEnv.Panes[role]
+				if paneID == "" {
+					return nil, nil, cli.NewError(cli.CodeNotFound, "no pane with role "+role, cli.ExitInvalid)
+				}
+			} else {
+				paneID = pickFirstPane(winEnv.Panes, "editor", "shell")
+			}
+			f := performFocus(ctx, inv.Ctx, tc, st, ws.WorkspaceID, winEnv.SessionID, paneID, false, true)
+			if f.Status != "switched" {
+				return map[string]any{"focus": f}, nil, cli.NewError(cli.CodeConflict, f.Reason, cli.ExitConflict)
+			}
+			return map[string]any{"focus": f, "session_id": winEnv.SessionID, "window_id": winEnv.WindowID, "pane_id": paneID}, nil, nil
+		}
 		return nil, nil, cli.NewError(cli.CodeNotFound, "workspace has no binding on this socket; open it first", cli.ExitInvalid)
 	}
 	sessions, err := tmux.ListManagedSessions(ctx, tc)
@@ -581,20 +649,20 @@ func handleFocus(ctx context.Context, inv *Invocation) (any, []string, error) {
 	if paneID == "" {
 		paneID = pickFirstPane(binding.Panes, "editor", "shell")
 	}
-	f := performFocus(ctx, inv.Ctx, tc, st, binding.SessionID, paneID, false, true)
+	f := performFocus(ctx, inv.Ctx, tc, st, ws.WorkspaceID, binding.SessionID, paneID, false, true)
 	if f.Status != "switched" {
 		return map[string]any{"focus": f}, nil, cli.NewError(cli.CodeConflict, f.Reason, cli.ExitConflict)
 	}
 	return map[string]any{"focus": f, "session_id": binding.SessionID, "pane_id": paneID}, nil, nil
 }
 
-// enrichListRunning merges live tmux session info per socket with batched queries (one list-sessions per socket).
+// enrichListRunning merges live tmux session info and tagged window info on current socket.
 func enrichListRunning(ctx context.Context, cctx *cli.Context, st *store.Store, items []WorkspaceItem) {
 	bindings, err := st.ListBindings(ctx, "")
-	if err != nil || len(bindings) == 0 {
+	if err != nil {
 		return
 	}
-	sockets := map[string]bool{}
+	sockets := map[string]bool{cctx.Socket: true}
 	for _, b := range bindings {
 		if b.Status == "active" {
 			sockets[b.Socket] = true
@@ -602,6 +670,7 @@ func enrichListRunning(ctx context.Context, cctx *cli.Context, st *store.Store, 
 	}
 	sessionsBySock := map[string][]tmux.SessionInfo{}
 	clientsBySock := map[string]*tmux.Client{}
+	winWSBySock := map[string]map[string]bool{}
 	for sock := range sockets {
 		tc := tmux.NewClient(sock, cctx.Env)
 		sessions, err := tmux.ListManagedSessions(ctx, tc)
@@ -610,24 +679,33 @@ func enrichListRunning(ctx context.Context, cctx *cli.Context, st *store.Store, 
 		}
 		clientsBySock[sock] = tc
 		sessionsBySock[sock] = sessions
+		winWSBySock[sock] = map[string]bool{}
+		if wins, werr := tmux.ListManagedWindows(ctx, tc); werr == nil {
+			for _, w := range wins {
+				if w.WorkspaceID != "" {
+					winWSBySock[sock][w.WorkspaceID] = true
+				}
+			}
+		}
 	}
 	for i := range items {
 		ws := &items[i]
-		b, err := st.GetBinding(ctx, ws.WorkspaceID, cctx.Socket)
-		if err != nil || b.Status != "active" {
-			continue
+		running := false
+		if b, err := st.GetBinding(ctx, ws.WorkspaceID, cctx.Socket); err == nil && b.Status == "active" {
+			tc, ok := clientsBySock[cctx.Socket]
+			if ok {
+				live, _, _ := VerifyBinding(ctx, tc, b, &ws.Workspace, sessionsBySock[cctx.Socket])
+				if live {
+					running = true
+				} else {
+					_ = st.SetBindingStatus(ctx, ws.WorkspaceID, cctx.Socket, "stale")
+				}
+			}
 		}
-		tc, ok := clientsBySock[cctx.Socket]
-		if !ok {
-			continue
+		if !running && winWSBySock[cctx.Socket][ws.WorkspaceID] {
+			running = true
 		}
-		_ = tc
-		live, _, _ := VerifyBinding(ctx, tc, b, &ws.Workspace, sessionsBySock[cctx.Socket])
-		if !live {
-			_ = st.SetBindingStatus(ctx, ws.WorkspaceID, cctx.Socket, "stale")
-			continue
-		}
-		if !ws.Archived {
+		if running && !ws.Archived {
 			ws.Running = true
 			ws.State = "running"
 		}

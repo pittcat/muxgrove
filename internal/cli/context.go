@@ -21,6 +21,7 @@ type Context struct {
 	Env            []string
 	Template       string
 	Provider       string
+	Placement      string // "" or "session" (default) | "window"
 }
 
 func DefaultStateDir(home string) string {

@@ -114,32 +114,69 @@ func HandleHookEvent(ctx context.Context, st *store.Store, tc *tmux.Client, ec E
 		}
 	}
 
-	// Verify binding on socket (KTD7: only accept events matching current binding).
+	// Verify binding on socket (KTD7: only accept events matching current binding or tagged window).
 	binding, err := st.GetBinding(ctx, ec.WorkspaceID, ec.Socket)
-	if err != nil || binding.Status != "active" {
-		return &EventOutcome{Accepted: false, Ignored: true, Reason: "no active binding on socket", Status: "unknown", Role: ec.Role, Provider: provider}, nil
-	}
-	if ec.Generation != "" && ec.Generation != binding.Generation {
-		return &EventOutcome{Accepted: false, Ignored: true, Reason: "generation mismatch with current binding", Status: "unknown", Role: ec.Role, Provider: provider}, nil
-	}
-	if ec.PaneID != "" {
-		if boundPane, ok := binding.Panes[ec.Role]; ok && boundPane != "" && boundPane != ec.PaneID {
-			return &EventOutcome{Accepted: false, Ignored: true, Reason: "pane does not match bound role pane", Status: "unknown", Role: ec.Role, Provider: provider}, nil
+	if err == nil && binding != nil && binding.Status == "active" {
+		if ec.Generation != "" && ec.Generation != binding.Generation {
+			return &EventOutcome{Accepted: false, Ignored: true, Reason: "generation mismatch with current binding", Status: "unknown", Role: ec.Role, Provider: provider}, nil
 		}
-	}
-	// Verify tmux session itself is live when server reachable (avoid stale pane events from dead session).
-	if tc != nil && ec.SessionID != "" {
-		sessions, err := tmux.ListManagedSessions(ctx, tc)
-		if err == nil {
-			foundLive := false
-			for _, s := range sessions {
-				if s.ID == ec.SessionID && s.Generation == binding.Generation {
-					foundLive = true
+		if ec.PaneID != "" {
+			if boundPane, ok := binding.Panes[ec.Role]; ok && boundPane != "" && boundPane != ec.PaneID {
+				return &EventOutcome{Accepted: false, Ignored: true, Reason: "pane does not match bound role pane", Status: "unknown", Role: ec.Role, Provider: provider}, nil
+			}
+		}
+		// Verify tmux session itself is live when server reachable (avoid stale pane events from dead session).
+		if tc != nil && ec.SessionID != "" {
+			sessions, err := tmux.ListManagedSessions(ctx, tc)
+			if err == nil {
+				foundLive := false
+				for _, s := range sessions {
+					if s.ID == ec.SessionID && s.Generation == binding.Generation {
+						foundLive = true
+					}
+				}
+				if !foundLive {
+					return &EventOutcome{Accepted: false, Ignored: true, Reason: "tmux session not live at binding generation", Status: "unknown", Role: ec.Role, Provider: provider}, nil
 				}
 			}
-			if !foundLive {
-				return &EventOutcome{Accepted: false, Ignored: true, Reason: "tmux session not live at binding generation", Status: "unknown", Role: ec.Role, Provider: provider}, nil
+		}
+	} else {
+		// Window-mode environments live inside shared sessions without a session binding;
+		// verify live tagged window, generation and pane membership instead.
+		if tc == nil {
+			return &EventOutcome{Accepted: false, Ignored: true, Reason: "no active binding on socket", Status: "unknown", Role: ec.Role, Provider: provider}, nil
+		}
+		winEnv, werr := tmux.ResolveWindowEnvironment(ctx, tc, ec.WorkspaceID)
+		if werr != nil || winEnv == nil {
+			return &EventOutcome{Accepted: false, Ignored: true, Reason: "no active binding or managed window on socket", Status: "unknown", Role: ec.Role, Provider: provider}, nil
+		}
+		if ec.Generation != "" && ec.Generation != winEnv.Generation {
+			return &EventOutcome{Accepted: false, Ignored: true, Reason: "generation mismatch with managed window", Status: "unknown", Role: ec.Role, Provider: provider}, nil
+		}
+		if ec.PaneID != "" {
+			knownPane := false
+			for _, p := range winEnv.PaneList {
+				if p.ID == ec.PaneID {
+					knownPane = true
+					if p.Role != "" && p.Role != ec.Role {
+						return &EventOutcome{Accepted: false, Ignored: true, Reason: "pane role does not match managed window pane", Status: "unknown", Role: ec.Role, Provider: provider}, nil
+					}
+				}
 			}
+			if !knownPane {
+				return &EventOutcome{Accepted: false, Ignored: true, Reason: "pane does not belong to managed window", Status: "unknown", Role: ec.Role, Provider: provider}, nil
+			}
+		}
+		if ec.SessionID != "" && ec.SessionID != winEnv.SessionID {
+			return &EventOutcome{Accepted: false, Ignored: true, Reason: "window belongs to a different session", Status: "unknown", Role: ec.Role, Provider: provider}, nil
+		}
+		ec.SessionID = winEnv.SessionID
+		if ec.Generation == "" {
+			ec.Generation = winEnv.Generation
+		}
+		binding = &store.Binding{
+			WorkspaceID: ec.WorkspaceID, Socket: ec.Socket, Generation: winEnv.Generation,
+			SessionID: winEnv.SessionID, Status: "active", Panes: winEnv.Panes,
 		}
 	}
 

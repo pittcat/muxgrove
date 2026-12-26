@@ -81,22 +81,26 @@ func runHookIngest(ctx context.Context, inv *Invocation) (any, []string, error) 
 		paneID = inv.Ctx.EnvValue("TMUX_PANE")
 	}
 	if (ec.WorkspaceID == "" || ec.Role == "" || ec.Generation == "") && paneID != "" {
-		out, err := tc.RunChecked(ctx, "display-message", "-p", "-t", paneID, "#{@muxgrove_workspace}\t#{@muxgrove_generation}\t#{@muxgrove_role}\t#{session_id}")
+		out, err := tc.RunChecked(ctx, "display-message", "-p", "-t", paneID, "#{@muxgrove_window_workspace}\t#{@muxgrove_window_generation}\t#{@muxgrove_workspace}\t#{@muxgrove_generation}\t#{@muxgrove_role}\t#{session_id}")
 		if err == nil {
 			f := strings.Split(strings.TrimSpace(out), "\t")
-			for len(f) < 4 {
+			for len(f) < 6 {
 				f = append(f, "")
 			}
+			wsOpt, genOpt := f[2], f[3]
+			if f[0] != "" {
+				wsOpt, genOpt = f[0], f[1]
+			}
 			if ec.WorkspaceID == "" {
-				ec.WorkspaceID = f[0]
+				ec.WorkspaceID = wsOpt
 			}
 			if ec.Generation == "" {
-				ec.Generation = f[1]
+				ec.Generation = genOpt
 			}
 			if ec.Role == "" {
-				ec.Role = f[2]
+				ec.Role = f[4]
 			}
-			ec.SessionID = f[3]
+			ec.SessionID = f[5]
 		}
 	}
 	if ec.PaneID == "" {

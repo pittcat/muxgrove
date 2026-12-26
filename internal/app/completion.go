@@ -16,7 +16,7 @@ var completionTopCommands = []string{
 
 var completionGlobalFlags = []string{
 	"--json", "--non-interactive", "--socket", "--state-dir", "--cwd", "--client",
-	"--config", "--template", "--provider", "--help", "--version",
+	"--config", "--template", "--provider", "--placement", "--help", "--version",
 }
 
 func bashCompletion() string {
@@ -41,6 +41,10 @@ _muxgrove() {
             ;;
         --provider)
             COMPREPLY=( $(compgen -W "claude codex" -- "$cur") )
+            return 0
+            ;;
+        --placement)
+            COMPREPLY=( $(compgen -W "session window" -- "$cur") )
             return 0
             ;;
         completion)

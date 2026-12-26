@@ -99,12 +99,36 @@ func handleEditorCmd(ctx context.Context, inv *Invocation) (any, []string, error
 			return map[string]any{"registered": false, "reason": "missing pane or rpc address"}, nil, nil
 		}
 		tc := tmux.NewClient(inv.Ctx.Socket, inv.Ctx.Env)
-		out, err := tc.RunChecked(ctx, "display-message", "-p", "-t", paneFlag, "#{@muxgrove_workspace}\t#{@muxgrove_generation}\t#{session_id}")
+		out, err := tc.RunChecked(ctx, "display-message", "-p", "-t", paneFlag, "#{@muxgrove_workspace}\t#{@muxgrove_generation}\t#{session_id}\t#{@muxgrove_window_workspace}\t#{@muxgrove_window_generation}\t#{window_id}")
 		if err != nil {
 			return map[string]any{"registered": false, "reason": "pane not found on socket"}, nil, nil
 		}
 		f := strings.Split(strings.TrimSpace(out), "\t")
-		if len(f) < 3 || f[0] == "" {
+		for len(f) < 6 {
+			f = append(f, "")
+		}
+		if f[3] != "" {
+			// Window-mode environment: verify window tag, generation and pane membership.
+			winEnv, werr := tmux.ResolveWindowEnvironment(ctx, tc, f[3])
+			if werr != nil || winEnv == nil || winEnv.WindowID != f[5] || winEnv.Generation != f[4] {
+				return map[string]any{"registered": false, "reason": "window/pane does not match managed window"}, nil, nil
+			}
+			inWin := false
+			for _, p := range winEnv.PaneList {
+				if p.ID == paneFlag {
+					inWin = true
+					break
+				}
+			}
+			if !inWin {
+				return map[string]any{"registered": false, "reason": "pane not in managed window"}, nil, nil
+			}
+			if _, err := tc.RunChecked(ctx, "set-option", "-p", "-t", paneFlag, "@muxgrove_nvim_rpc", rpcAddr); err != nil {
+				return nil, nil, err
+			}
+			return map[string]any{"registered": true, "pane_id": paneFlag, "window_id": winEnv.WindowID, "workspace_id": winEnv.WorkspaceID, "rpc": rpcAddr}, nil, nil
+		}
+		if f[0] == "" {
 			return map[string]any{"registered": false, "reason": "pane is not inside a managed muxgrove session"}, nil, nil
 		}
 		b, berr := st.GetBinding(ctx, f[0], inv.Ctx.Socket)

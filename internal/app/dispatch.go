@@ -38,6 +38,7 @@ func ParseGlobals(argv []string, stderr io.Writer) (*cli.Context, []string, erro
 	var configPath string
 	var templateName string
 	var provider string
+	var placement string
 
 	// Use a manual pass so subcommand-specific flags are left untouched.
 	var rest []string
@@ -111,6 +112,14 @@ func ParseGlobals(argv []string, stderr io.Writer) (*cli.Context, []string, erro
 			provider = v
 		case strings.HasPrefix(a, "--provider="):
 			provider = strings.TrimPrefix(a, "--provider=")
+		case a == "--placement":
+			v, err := next()
+			if err != nil {
+				return nil, nil, err
+			}
+			placement = v
+		case strings.HasPrefix(a, "--placement="):
+			placement = strings.TrimPrefix(a, "--placement=")
 		default:
 			rest = append(rest, a)
 		}
@@ -123,6 +132,10 @@ func ParseGlobals(argv []string, stderr io.Writer) (*cli.Context, []string, erro
 	cctx.ConfigPath = configPath
 	cctx.Template = templateName
 	cctx.Provider = provider
+	if placement != "" && placement != "session" && placement != "window" {
+		return nil, nil, cli.NewError(cli.CodeInvalidInput, "invalid --placement value "+placement+" (expected session or window)", cli.ExitInvalid)
+	}
+	cctx.Placement = placement
 	if err := cctx.EnsureDefaults(); err != nil {
 		return nil, nil, err
 	}

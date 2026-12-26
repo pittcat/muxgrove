@@ -2,7 +2,7 @@
 
 ## 项目概述
 
-本仓库交付 **MuxGrove Workspace Manager**：单仓库内包含独立 Go CLI / TUI 与 Neovim 插件，用于把 Git Worktree、tmux Session 与 Claude Code / Codex 对话组织为可搜索的工作环境。一棵工作树在同一 tmux socket 上至多一个受管 Session。
+本仓库交付 **MuxGrove Workspace Manager**：单仓库内包含独立 Go CLI / TUI 与 Neovim 插件，用于把 Git Worktree、tmux Session 与 Claude Code / Codex 对话组织为可搜索的工作环境。默认 `session` placement 下，一棵工作树在同一 tmux socket 上至多一个受管 Session；`--placement window`（或 Neovim `setup({ placement = "window" })`）支持直接复用已有 window（按工作树路径匹配、不写 session binding）或在当前 session 内创建带 `@muxgrove_window_*` 标记的 window（`stop` 仅关闭该 window）。
 
 ## 项目结构
 

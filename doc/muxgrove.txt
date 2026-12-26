@@ -16,11 +16,29 @@ CONTENTS                                                        *muxgrove-conten
 ==============================================================================
 1. Overview                                                     *muxgrove-overview*
 
-MuxGrove manages local Git worktrees and tmux sessions as independent workspaces.
-One worktree maps to at most one managed tmux session per tmux server socket.
+MuxGrove manages local Git worktrees and tmux environments as workspaces.
+Placement has two modes (`--placement` global flag / `placement` setup option):
+- `session` (CLI default): one worktree maps to at most one managed tmux session
+  per tmux server socket, tracked via session options `@muxgrove_workspace`,
+  `@muxgrove_generation`, `@muxgrove_path` and a DB binding.
+- `window`: `open` first reuses an existing tagged window for the workspace, then
+  any existing window/pane on the same socket whose cwd belongs to the worktree
+  (preferring `editor` role / `nvim` pane, then active pane), switching client to
+  it without creating a session, binding or touching session options. When no
+  window matches, `open` creates a new window inside the caller's current session
+  (fallback to session creation when no caller session context exists), tagged on
+  window options `@muxgrove_window_workspace` / `@muxgrove_window_generation` /
+  `@muxgrove_window_path` and pane roles. Window names: main worktree uses project
+  alias/name, other branches use branch name. Tagged window layouts apply only the
+  template's first window group inside that window.
+  Lifecycle for tagged windows: `stop` kills only that window (`kill-window`) after
+  two-step confirmation and tag/generation verification; `remove` is blocked while
+  any window or session environment is running. Windows merely jumped to by path
+  (`external: true` in `open` result) create no binding and are never killed by
+  `stop`/`remove`. Hook events, task delivery, agent focus and RPC registration
+  work for tagged window panes without session bindings.
 Project identity comes from Git's common directory; tmux targeting always uses
-explicit `-S <socket>` and runtime IDs (`$session_id`, `@window_id`, `%pane_id`)
-plus user options `@muxgrove_workspace`, `@muxgrove_generation`, `@muxgrove_path`.
+explicit `-S <socket>` and runtime IDs (`$session_id`, `@window_id`, `%pane_id`).
 Session or window names are never used as identity.
 
 Three entrypoints share the same Go service:
@@ -74,6 +92,8 @@ Neovim setup (optional; defaults work without it): >
     -- socket = nil,       -- explicit tmux socket; default uses TMUX or private socket
     -- state_dir = nil,    -- SQLite + locks directory
     -- picker = "auto",    -- "auto" (Snacks -> fzf-lua -> builtin) or "builtin" / "snacks" / "fzf-lua"
+    -- placement = nil,    -- "window" (reuse existing window by path or open in current session)
+                         -- or "session" (dedicated session per worktree; default when nil)
     -- ui_select = nil,    -- optional custom vim.ui.select-like fn for menus/confirmations
     -- ui_input = nil,     -- optional custom vim.ui.input-like fn for prompts
     -- new_background = nil, -- optional default for picker "New worktree" open policy
@@ -171,6 +191,7 @@ dedup or `opts.tag = false` to disable tag dedup.
 Global flags (accepted before or after subcommand):
   `--json` `--non-interactive` `--socket <path>` `--state-dir <dir>` `--cwd <dir>`
   `--client <client>` `--config <toml>` `--template <name>` `--provider <name>`
+  `--placement window|session`
 
 `--json` prints exactly one JSON document on stdout: `version` (1), `ok`,
 `command`, `result`, `warnings`, and on failure `error` (`code`, `message`,

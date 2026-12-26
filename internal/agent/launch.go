@@ -152,35 +152,52 @@ func TaskTempFile(stateDir, content string) (string, func(), error) {
 // Task text is NEVER written to logs, preferences or database.
 func DeliverTask(ctx context.Context, st *store.Store, cctx *cli.Context, req TaskRequest) (*DeliveryResult, error) {
 	tc := tmux.NewClient(cctx.Socket, cctx.Env)
-	binding, err := st.GetBinding(ctx, req.WorkspaceID, cctx.Socket)
-	if err != nil {
-		return nil, cli.NewError(cli.CodeNotFound, "workspace has no binding on this socket; open it first", cli.ExitInvalid)
-	}
-	sessions, err := tmux.ListManagedSessions(ctx, tc)
-	if err != nil {
-		return nil, err
-	}
-	live, conflict, reason := false, false, ""
-	for _, s := range sessions {
-		if s.ID == binding.SessionID {
-			if s.Generation != binding.Generation {
-				conflict, reason = true, "binding generation mismatch"
-			} else {
-				live = true
+	binding, berr := st.GetBinding(ctx, req.WorkspaceID, cctx.Socket)
+	hasBinding := berr == nil && binding != nil
+	var panes []tmux.PaneInfo
+	if hasBinding {
+		sessions, serr := tmux.ListManagedSessions(ctx, tc)
+		if serr != nil {
+			return nil, serr
+		}
+		live, conflict, reason := false, false, ""
+		for _, s := range sessions {
+			if s.ID == binding.SessionID {
+				if s.Generation != binding.Generation {
+					conflict, reason = true, "binding generation mismatch"
+				} else {
+					live = true
+				}
+			}
+		}
+		if conflict {
+			return nil, cli.NewError(cli.CodeConflict, reason, cli.ExitConflict)
+		}
+		if live {
+			var perr error
+			panes, perr = tmux.ListPanes(ctx, tc, binding.SessionID)
+			if perr != nil {
+				return nil, perr
 			}
 		}
 	}
-	if conflict {
-		return nil, cli.NewError(cli.CodeConflict, reason, cli.ExitConflict)
-	}
-	if !live {
-		return nil, cli.NewError(cli.CodeNotFound, "workspace session is not running on this socket", cli.ExitInvalid)
-	}
-
-	// Find panes and candidate agent roles via tmux pane options and metadata.
-	panes, err := tmux.ListPanes(ctx, tc, binding.SessionID)
-	if err != nil {
-		return nil, err
+	if panes == nil {
+		// Window-mode fallback: verify tagged window inside shared session.
+		winEnv, werr := tmux.ResolveWindowEnvironment(ctx, tc, req.WorkspaceID)
+		if werr != nil {
+			return nil, werr
+		}
+		if winEnv == nil {
+			if hasBinding {
+				return nil, cli.NewError(cli.CodeNotFound, "workspace session is not running on this socket", cli.ExitInvalid)
+			}
+			return nil, cli.NewError(cli.CodeNotFound, "workspace has no binding on this socket; open it first", cli.ExitInvalid)
+		}
+		binding = &store.Binding{
+			WorkspaceID: req.WorkspaceID, Socket: cctx.Socket, Generation: winEnv.Generation,
+			SessionID: winEnv.SessionID, Status: "active", Panes: winEnv.Panes,
+		}
+		panes = winEnv.PaneList
 	}
 	roleProviderMap := roleProvidersForWorkspace(ctx, cctx, st, req.WorkspaceID)
 	var candidates []Candidate
