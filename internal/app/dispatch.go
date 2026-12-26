@@ -220,12 +220,14 @@ func ExecuteWithHandlers(ctx context.Context, argv []string, stdin io.Reader, st
 }
 
 func DefaultHandlers() map[string]HandlerFunc {
-	return map[string]HandlerFunc{
+	m := map[string]HandlerFunc{
 		"doctor": func(ctx context.Context, inv *Invocation) (any, []string, error) {
 			rep, warnings := RunDoctor(ctx, inv.Ctx)
 			return rep, warnings, nil
 		},
 	}
+	registerProjectHandlers(m)
+	return m
 }
 
 func commandNames(h map[string]HandlerFunc) []string {

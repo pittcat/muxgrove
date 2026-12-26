@@ -35,6 +35,9 @@ func NewEnv(t *testing.T) *Env {
 	if err != nil {
 		t.Fatalf("mkdirtemp: %v", err)
 	}
+	if resolved, rerr := filepath.EvalSymlinks(root); rerr == nil {
+		root = resolved
+	}
 	home := filepath.Join(root, "home")
 	xdgData := filepath.Join(root, "data")
 	xdgConf := filepath.Join(root, "config")
