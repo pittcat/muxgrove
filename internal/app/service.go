@@ -172,6 +172,15 @@ func (s *Service) ResolveWorkspace(ctx context.Context, st *store.Store, g *git.
 			Actions: []cli.Action{{Label: "Choose by workspace ID", Action: "select", Args: []string{"open", "--workspace"}}},
 		}
 	}
+	// External worktree path on disk: auto-register its repository and resolve it.
+	if info, statErr := os.Stat(cand); statErr == nil && info.IsDir() {
+		if p, _, rerr := s.RegisterRepo(ctx, st, g, cand); rerr == nil {
+			if ws, err := st.FindWorkspaceByPath(ctx, cand); err == nil {
+				return ws, nil
+			}
+			_ = p
+		}
+	}
 	return nil, cli.NewError(cli.CodeNotFound, fmt.Sprintf("workspace %q not found", ref), cli.ExitInvalid)
 }
 

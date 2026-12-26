@@ -228,6 +228,7 @@ func DefaultHandlers() map[string]HandlerFunc {
 	}
 	registerProjectHandlers(m)
 	registerOpenHandlers(m)
+	registerCreateHandlers(m)
 	return m
 }
 

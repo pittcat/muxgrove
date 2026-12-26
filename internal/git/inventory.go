@@ -38,7 +38,7 @@ func New(env []string) *Git {
 	return &Git{Env: env, Bin: "git"}
 }
 
-func (g *Git) Run(ctx context.Context, dir string, args ...string) (string, string, error) {
+func (g *Git) command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	bin := g.Bin
 	if bin == "" {
 		bin = "git"
@@ -51,6 +51,11 @@ func (g *Git) Run(ctx context.Context, dir string, args ...string) (string, stri
 	cmd := exec.CommandContext(ctx, bin, full...)
 	cmd.Env = g.Env
 	cmd.Stdin = nil
+	return cmd
+}
+
+func (g *Git) Run(ctx context.Context, dir string, args ...string) (string, string, error) {
+	cmd := g.command(ctx, dir, args...)
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
