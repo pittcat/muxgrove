@@ -43,14 +43,14 @@ type ErrorInfo struct {
 }
 
 type Envelope struct {
-	Version  int            `json:"version"`
-	Command  string         `json:"command,omitempty"`
-	OK       bool           `json:"ok"`
-	Result   any            `json:"result,omitempty"`
-	Warnings []string       `json:"warnings"`
-	Error    *ErrorInfo     `json:"error,omitempty"`
-	Phase    string         `json:"phase,omitempty"`
-	Actions  []Action       `json:"actions,omitempty"`
+	Version  int        `json:"version"`
+	Command  string     `json:"command,omitempty"`
+	OK       bool       `json:"ok"`
+	Result   any        `json:"result,omitempty"`
+	Warnings []string   `json:"warnings"`
+	Error    *ErrorInfo `json:"error,omitempty"`
+	Phase    string     `json:"phase,omitempty"`
+	Actions  []Action   `json:"actions,omitempty"`
 }
 
 type AppError struct {

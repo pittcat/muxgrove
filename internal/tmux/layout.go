@@ -1,0 +1,382 @@
+package tmux
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"muxgrove/internal/template"
+)
+
+// ProviderCommandResolver can be overridden by the agent package; default launches binary.
+var ProviderCommandResolver = func(provider string) []string {
+	return []string{provider}
+}
+
+func paneCommandForClient(p template.ResolvedPane, c *Client) []string {
+	var cmd []string
+	if len(p.Command) > 0 {
+		cmd = append([]string{}, p.Command...)
+	} else if p.Provider != "" {
+		cmd = append([]string{}, ProviderCommandResolver(p.Provider)...)
+	} else {
+		return nil // login shell
+	}
+	// Resolve executable against client PATH so tmux exec does not depend on server env.
+	if cmd[0] != "" && !strings.Contains(cmd[0], "/") {
+		if full := lookPathIn(cmd[0], envValue(c.Env, "PATH")); full != "" {
+			cmd[0] = full
+		}
+	}
+	return cmd
+}
+
+func paneCommand(p template.ResolvedPane) []string {
+	if len(p.Command) > 0 {
+		return p.Command
+	}
+	if p.Provider != "" {
+		return ProviderCommandResolver(p.Provider)
+	}
+	return nil
+}
+
+func envValue(env []string, key string) string {
+	for _, kv := range env {
+		if strings.HasPrefix(kv, key+"=") {
+			return strings.TrimPrefix(kv, key+"=")
+		}
+	}
+	return ""
+}
+
+func lookPathIn(file, pathEnv string) string {
+	if pathEnv == "" {
+		return ""
+	}
+	for _, dir := range filepath.SplitList(pathEnv) {
+		if dir == "" {
+			continue
+		}
+		cand := filepath.Join(dir, file)
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return cand
+		}
+	}
+	return ""
+}
+
+func (c *Client) sessionEnvFlags() []string {
+	path := envValue(c.Env, "PATH")
+	if path != "" {
+		return []string{"-e", "PATH=" + path}
+	}
+	return nil
+}
+
+func appendEnvFlags(args []string, env map[string]string) []string {
+	for k, v := range env {
+		if validEnvKey(k) {
+			args = append(args, "-e", k+"="+v)
+		}
+	}
+	return args
+}
+
+func validEnvKey(k string) bool {
+	if k == "" || strings.Contains(k, "=") {
+		return false
+	}
+	for _, r := range k {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Client) runLayoutCmd(ctx context.Context, args ...string) (string, error) {
+	return c.RunChecked(ctx, args...)
+}
+
+// ApplyLayout builds windows/panes for res in sessionID and repairs only missing or dead
+// panes, leaving running panes (and their processes) untouched.
+func ApplyLayout(ctx context.Context, c *Client, sessionID string, res *template.Resolved, basePaneID string) (map[string]string, error) {
+	if _, err := c.runLayoutCmd(ctx, "set-option", "-t", sessionID, "remain-on-exit", "on"); err != nil {
+		return nil, err
+	}
+	for k, v := range res.Env {
+		if validEnvKey(k) {
+			_, _ = c.runLayoutCmd(ctx, "set-environment", "-t", sessionID, k, v)
+		}
+	}
+
+	// Window inventory.
+	winOut, err := c.runLayoutCmd(ctx, "list-windows", "-t", sessionID, "-F", "#{window_id}\t#{@muxgrove_win}")
+	if err != nil {
+		return nil, err
+	}
+	winByName := map[string]string{}
+	var orderedWins []string
+	for _, line := range strings.Split(strings.TrimSpace(winOut), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		wid := parts[0]
+		orderedWins = append(orderedWins, wid)
+		if len(parts) > 1 && parts[1] != "" {
+			winByName[parts[1]] = wid
+		}
+	}
+	if len(orderedWins) == 0 {
+		return nil, fmt.Errorf("session %s has no windows", sessionID)
+	}
+
+	// Existing pane inventory (includes dead panes via remain-on-exit).
+	existingPanes, err := ListPanes(ctx, c, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	byRole := map[string]PaneInfo{}
+	byID := map[string]PaneInfo{}
+	for _, p := range existingPanes {
+		byID[p.ID] = p
+		if p.Role != "" {
+			byRole[p.Role] = p
+		}
+	}
+
+	// Group resolved panes by window order.
+	type wGroup struct {
+		name  string
+		panes []template.ResolvedPane
+	}
+	byWinIdx := map[int][]template.ResolvedPane{}
+	var winOrder []int
+	for _, p := range res.Panes {
+		if _, seen := byWinIdx[p.WindowIndex]; !seen {
+			winOrder = append(winOrder, p.WindowIndex)
+		}
+		byWinIdx[p.WindowIndex] = append(byWinIdx[p.WindowIndex], p)
+	}
+	var groups []wGroup
+	for _, idx := range winOrder {
+		groups = append(groups, wGroup{name: res.Windows[idx], panes: byWinIdx[idx]})
+	}
+
+	resultPanes := map[string]string{}
+	roleWindow := map[string]string{}
+	rolePaneID := map[string]string{}
+
+	for gi, grp := range groups {
+		winName := grp.name
+		winID := winByName[winName]
+		createdFirstTogether := false
+		if winID == "" {
+			if gi == 0 && len(orderedWins) > 0 {
+				winID = orderedWins[0]
+			} else {
+				first := grp.panes[0]
+				args := []string{"new-window", "-d", "-t", sessionID, "-n", winName}
+				args = append(args, c.sessionEnvFlags()...)
+				args = appendEnvFlags(args, res.Env)
+				args = append(args, "-c", first.CWD, "-P", "-F", "#{window_id}\t#{pane_id}")
+				args = appendCommandTail(args, paneCommandForClient(first, c))
+				out, err := c.runLayoutCmd(ctx, args...)
+				if err != nil {
+					return resultPanes, fmt.Errorf("new-window %s: %w", winName, err)
+				}
+				f := strings.Split(strings.TrimSpace(strings.Split(out, "\n")[0]), "\t")
+				winID = f[0]
+				if err := c.finishNewPane(ctx, first, f[1], winID, resultPanes, roleWindow, rolePaneID); err != nil {
+					return resultPanes, err
+				}
+				byRole[first.Role] = PaneInfo{ID: f[1], WindowID: winID, Role: first.Role}
+				createdFirstTogether = true
+			}
+			if _, err := c.runLayoutCmd(ctx, "set-option", "-t", winID, "@muxgrove_win", winName); err != nil {
+				return resultPanes, err
+			}
+			winByName[winName] = winID
+		}
+
+		for pi, p := range grp.panes {
+			if pi == 0 && createdFirstTogether {
+				continue
+			}
+			if stInfo, statErr := os.Stat(p.CWD); statErr != nil || !stInfo.IsDir() {
+				return resultPanes, fmt.Errorf("pane %s cwd %s does not exist or is not a directory", p.Role, p.CWD)
+			}
+			if ep, ok := byRole[p.Role]; ok && !ep.Dead {
+				resultPanes[p.Role] = ep.ID
+				rolePaneID[p.Role] = ep.ID
+				roleWindow[p.Role] = ep.WindowID
+				continue
+			}
+			// Dead pane with this role -> respawn in place.
+			if ep, ok := byRole[p.Role]; ok && ep.Dead {
+				if err := c.respawnAndTag(ctx, p, ep.ID, ep.WindowID); err != nil {
+					return resultPanes, err
+				}
+				resultPanes[p.Role] = ep.ID
+				rolePaneID[p.Role] = ep.ID
+				roleWindow[p.Role] = ep.WindowID
+				continue
+			}
+
+			if pi == 0 {
+				// First pane of an existing window: use an unroled base pane or respawn basePaneID.
+				panesInWin, _ := ListPanesInWindow(ctx, c, winID)
+				baseID := ""
+				for _, bp := range panesInWin {
+					if bp.Role == "" || (basePaneID != "" && bp.ID == basePaneID) {
+						baseID = bp.ID
+						break
+					}
+				}
+				if baseID == "" && basePaneID != "" && gi == 0 {
+					baseID = basePaneID
+				}
+				if baseID != "" {
+					if err := c.respawnAndTag(ctx, p, baseID, winID); err != nil {
+						return resultPanes, err
+					}
+					resultPanes[p.Role] = baseID
+					rolePaneID[p.Role] = baseID
+					roleWindow[p.Role] = winID
+					continue
+				}
+			}
+
+			targetPaneID := rolePaneID[p.SplitTarget]
+			if targetPaneID != "" && !c.TargetExists(ctx, "pane", targetPaneID) {
+				return resultPanes, fmt.Errorf("split target pane %s for role %q no longer exists", targetPaneID, p.Role)
+			}
+			if targetPaneID == "" {
+				return resultPanes, fmt.Errorf("split target role %q for %q has no pane ID yet", p.SplitTarget, p.Role)
+			}
+			args := []string{"split-window", "-d", "-P", "-F", "#{pane_id}", "-t", targetPaneID}
+			switch p.Direction {
+			case "right":
+				args = append(args, "-h")
+			case "left":
+				args = append(args, "-h", "-b")
+			case "down":
+				args = append(args, "-v")
+			case "up":
+				args = append(args, "-v", "-b")
+			}
+			if p.Size > 0 {
+				args = append(args, "-p", fmt.Sprintf("%d", p.Size))
+			}
+			args = append(args, c.sessionEnvFlags()...)
+			args = appendEnvFlags(args, res.Env)
+			args = append(args, "-c", p.CWD)
+			args = appendCommandTail(args, paneCommandForClient(p, c))
+			out, err := c.runLayoutCmd(ctx, args...)
+			if err != nil {
+				return resultPanes, fmt.Errorf("split role %s: %w", p.Role, err)
+			}
+			paneID := strings.TrimSpace(strings.Split(out, "\n")[0])
+			if paneID == "" {
+				return resultPanes, fmt.Errorf("split role %s returned empty pane ID", p.Role)
+			}
+			if err := c.finishNewPane(ctx, p, paneID, winID, resultPanes, roleWindow, rolePaneID); err != nil {
+				return resultPanes, err
+			}
+			byRole[p.Role] = PaneInfo{ID: paneID, WindowID: winID, Role: p.Role}
+		}
+	}
+
+	// Select focus role window/pane inside session for attached/switching client.
+	focusRole := res.FocusRole
+	if focusRole == "" {
+		if id, ok := resultPanes["editor"]; ok && id != "" {
+			focusRole = "editor"
+		} else if len(resultPanes) > 0 {
+			for r := range resultPanes {
+				if focusRole == "" || r < focusRole {
+					focusRole = r
+				}
+			}
+		}
+	}
+	if pid := resultPanes[focusRole]; pid != "" {
+		_, _ = c.runLayoutCmd(ctx, "select-window", "-t", roleWindow[focusRole])
+		_, _ = c.runLayoutCmd(ctx, "select-pane", "-t", pid)
+	}
+	return resultPanes, nil
+}
+
+func appendCommandTail(args, cmd []string) []string {
+	if len(cmd) > 0 {
+		args = append(args, "--")
+		args = append(args, cmd...)
+	}
+	return args
+}
+
+func (c *Client) finishNewPane(ctx context.Context, p template.ResolvedPane, paneID, winID string, resultPanes map[string]string, roleWindow map[string]string, rolePaneID map[string]string) error {
+	if paneID == "" {
+		return fmt.Errorf("empty pane id for role %s", p.Role)
+	}
+	if err := c.SetPaneRole(ctx, paneID, p.Role); err != nil {
+		return err
+	}
+	// Also set pane cwd option marker for debugging.
+	resultPanes[p.Role] = paneID
+	roleWindow[p.Role] = winID
+	rolePaneID[p.Role] = paneID
+	return nil
+}
+
+func (c *Client) respawnAndTag(ctx context.Context, p template.ResolvedPane, paneID, winID string) error {
+	args := []string{"respawn-pane", "-k", "-t", paneID}
+	args = append(args, c.sessionEnvFlags()...)
+	args = append(args, "-c", p.CWD)
+	args = appendCommandTail(args, paneCommandForClient(p, c))
+	if _, err := c.runLayoutCmd(ctx, args...); err != nil {
+		return fmt.Errorf("respawn role %s: %w", p.Role, err)
+	}
+	if err := c.SetPaneRole(ctx, paneID, p.Role); err != nil {
+		return err
+	}
+	// Update window association in case respawn target window differs.
+	_, _ = c.runLayoutCmd(ctx, "set-option", "-t", winID, "@muxgrove_win", p.Window)
+	return nil
+}
+
+func ListPanesInWindow(ctx context.Context, c *Client, windowID string) ([]PaneInfo, error) {
+	format := "#{pane_id}\t#{window_id}\t#{session_id}\t#{@muxgrove_role}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_dead}"
+	out, err := c.runLayoutCmd(ctx, "list-panes", "-t", windowID, "-F", format)
+	if err != nil {
+		return nil, err
+	}
+	var res []PaneInfo
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if line == "" {
+			continue
+		}
+		f := splitFields(line, 7)
+		res = append(res, PaneInfo{ID: f[0], WindowID: f[1], SessionID: f[2], Role: f[3], Command: f[4], CWD: f[5], Dead: f[6] == "1"})
+	}
+	return res, nil
+}
+
+// PaneExecutableMissing is a small helper for callers checking provider binaries before launch.
+func PaneExecutableMissing(cmdName string) bool {
+	if cmdName == "" {
+		return false
+	}
+	_, err := exec.LookPath(cmdName)
+	return err != nil && !filepathExists(cmdName)
+}
+
+func filepathExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}

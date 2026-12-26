@@ -26,19 +26,20 @@ type FocusResult struct {
 }
 
 type OpenResult struct {
-	WorkspaceID  string      `json:"workspace_id"`
-	ProjectID    string      `json:"project_id"`
-	Path         string      `json:"path"`
-	SessionID    string      `json:"session_id"`
-	SessionName  string      `json:"session_name"`
-	Panes        map[string] string `json:"panes"`
-	Reused       bool        `json:"reused"`
-	Created      bool        `json:"created"`
-	Phase        string      `json:"phase"`
-	Generation   string      `json:"generation"`
-	Socket       string      `json:"socket"`
-	Focus        FocusResult `json:"focus"`
-	AttachCommand []string   `json:"attach_command,omitempty"`
+	WorkspaceID   string            `json:"workspace_id"`
+	ProjectID     string            `json:"project_id"`
+	Path          string            `json:"path"`
+	SessionID     string            `json:"session_id"`
+	SessionName   string            `json:"session_name"`
+	Template      string            `json:"template,omitempty"`
+	Panes         map[string]string `json:"panes"`
+	Reused        bool              `json:"reused"`
+	Created       bool              `json:"created"`
+	Phase         string            `json:"phase"`
+	Generation    string            `json:"generation"`
+	Socket        string            `json:"socket"`
+	Focus         FocusResult       `json:"focus"`
+	AttachCommand []string          `json:"attach_command,omitempty"`
 }
 
 // sanitizeSessionName builds a readable session name; tmux session IDs are used for targeting.
@@ -123,13 +124,8 @@ func (s *Service) OpenWorkspace(ctx context.Context, cctx *cli.Context, wsID str
 	return s.OpenWorkspaceByID(ctx, cctx, st, g, ws, templateOverride, background, explicitClient)
 }
 
-// OpenWorkspaceByID performs preflight, binding verification, creation or reuse,
-// and (optionally) client switching. layoutFn can be plugged by U5 to build extra windows.
-var layoutFn func(ctx context.Context, cctx *cli.Context, tc *tmux.Client, st *store.Store, ws *store.Workspace, sess tmux.SessionInfo, panes map[string]string) (map[string]string, error)
-
-func SetLayoutBuilder(fn func(ctx context.Context, cctx *cli.Context, tc *tmux.Client, st *store.Store, ws *store.Workspace, sess tmux.SessionInfo, panes map[string]string) (map[string]string, error)) {
-	layoutFn = fn
-}
+// OpenWorkspaceByID performs template/trust preflight, binding verification,
+// creation or reuse, template provisioning and layout repair, and focus switching.
 
 func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *store.Store, g *git.Git, ws *store.Workspace, templateOverride string, background bool, explicitClient bool) (*OpenResult, error) {
 	if ws.Bare {
@@ -157,6 +153,21 @@ func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *
 	ws, err = st.GetWorkspace(ctx, ws.WorkspaceID)
 	if err != nil {
 		return nil, err
+	}
+
+	tmplRes, err := s.resolveTemplateForWorkspace(ctx, cctx, st, ws, templateOverride)
+	if err != nil {
+		return nil, &cli.AppError{Code: cli.CodeInvalidInput, Exit: cli.ExitInvalid, Phase: "template_preflight", Message: err.Error(), Cause: err}
+	}
+	if !tmplRes.Trusted {
+		return nil, &cli.AppError{
+			Code: cli.CodeTrustRequired, Exit: cli.ExitConflict, Phase: "trust",
+			Message: fmt.Sprintf("project template %q config is untrusted or changed; review preview then run template trust (or pass --template minimal)", tmplRes.Name),
+			Result:  tmplRes,
+		}
+	}
+	if templateOverride != "" {
+		_ = st.SetWorkspaceTemplate(ctx, ws.WorkspaceID, templateOverride)
 	}
 
 	res := &OpenResult{
@@ -199,17 +210,8 @@ func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *
 					}
 				}
 			}
-			// Merge any newly needed panes from template/layout repair if builder provided.
-			if layoutFn != nil {
-				updatedPanes, lerr := layoutFn(ctx, cctx, tc, st, ws, tmux.SessionInfo{ID: binding.SessionID}, res.Panes)
-				if lerr != nil {
-					res.Phase = "layout_repair"
-					return res, lerr
-				}
-				if updatedPanes != nil {
-					res.Panes = updatedPanes
-					_ = st.UpdateBindingPanes(ctx, ws.WorkspaceID, cctx.Socket, res.Panes)
-				}
+			if lerr := s.runProvisionAndLayout(ctx, cctx, tc, st, ws, tmplRes, binding.SessionID, "", res, false); lerr != nil {
+				return res, lerr
 			}
 			res.Phase = "reused"
 		}
@@ -266,25 +268,21 @@ func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *
 			if err := st.SaveBinding(ctx, b); err != nil {
 				return res, err
 			}
-			if layoutFn != nil {
-				updatedPanes, lerr := layoutFn(ctx, cctx, tc, st, ws, sess, res.Panes)
-				if lerr != nil {
-					return res, &cli.AppError{
-						Code: cli.CodePartial, Exit: cli.ExitPartial, Partial: true,
-						Message: "session created but layout incomplete: " + lerr.Error(),
-						Phase:   "layout", Result: res, Cause: lerr,
-						Actions: []cli.Action{{Label: "Retry open to fill missing panes", Action: "open", Args: []string{"open", ws.WorkspaceID, "--workspace"}}},
-					}
-				}
-				if updatedPanes != nil {
-					res.Panes = updatedPanes
-					_ = st.UpdateBindingPanes(ctx, ws.WorkspaceID, cctx.Socket, res.Panes)
-				}
+			basePane := panes["shell"]
+			if lerr := s.runProvisionAndLayout(ctx, cctx, tc, st, ws, tmplRes, sess.ID, basePane, res, true); lerr != nil {
+				return res, lerr
 			}
 		}
 	}
 
-	res.Focus = performFocus(ctx, cctx, tc, st, res.SessionID, pickFirstPane(res.Panes, "editor", "shell"), background, explicitClient)
+	focusPane := ""
+	if tmplRes.FocusRole != "" {
+		focusPane = res.Panes[tmplRes.FocusRole]
+	}
+	if focusPane == "" {
+		focusPane = pickFirstPane(res.Panes, "editor", "shell")
+	}
+	res.Focus = performFocus(ctx, cctx, tc, st, res.SessionID, focusPane, background, explicitClient)
 	st.TouchWorkspaceOpened(ctx, ws.WorkspaceID)
 	res.AttachCommand = []string{"tmux", "-S", cctx.Socket, "attach-session", "-t", res.SessionID}
 	if res.Focus.Status == "switch_failed" {

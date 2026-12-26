@@ -229,6 +229,7 @@ func DefaultHandlers() map[string]HandlerFunc {
 	registerProjectHandlers(m)
 	registerOpenHandlers(m)
 	registerCreateHandlers(m)
+	registerTemplateHandlers(m)
 	return m
 }
 
@@ -239,4 +240,3 @@ func commandNames(h map[string]HandlerFunc) []string {
 	}
 	return names
 }
-

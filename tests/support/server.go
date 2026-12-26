@@ -16,17 +16,17 @@ import (
 )
 
 type Env struct {
-	T       *testing.T
-	Root    string
-	Home    string
-	XDGData string
-	XDGConf string
-	XDGStat string
+	T        *testing.T
+	Root     string
+	Home     string
+	XDGData  string
+	XDGConf  string
+	XDGStat  string
 	StateDir string
-	Socket1 string
-	Socket2 string
-	mu      sync.Mutex
-	sockets []string
+	Socket1  string
+	Socket2  string
+	mu       sync.Mutex
+	sockets  []string
 }
 
 func NewEnv(t *testing.T) *Env {
@@ -232,11 +232,11 @@ func RepoRoot() (string, error) {
 }
 
 type CLIOptions struct {
-	Socket      string
-	StateDir    string
-	WorkDir     string
-	ExtraEnv    []string
-	SkipSocket  bool
+	Socket     string
+	StateDir   string
+	WorkDir    string
+	ExtraEnv   []string
+	SkipSocket bool
 }
 
 func (e *Env) RunCLI(t *testing.T, args []string, opts CLIOptions) (cli.Envelope, int, string) {

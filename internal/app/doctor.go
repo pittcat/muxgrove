@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
+	_ "modernc.org/sqlite"
 	"muxgrove/internal/cli"
 	"muxgrove/internal/tmux"
-	_ "modernc.org/sqlite"
 )
 
 const Version = "0.1.0"
@@ -22,13 +22,13 @@ type Capability struct {
 }
 
 type DoctorReport struct {
-	Version      string              `json:"version"`
-	Protocol     int                 `json:"protocol"`
-	OS           string              `json:"os"`
-	Arch         string              `json:"arch"`
-	Socket       string              `json:"socket"`
-	StateDir     string              `json:"state_dir"`
-	Degraded     bool                `json:"degraded"`
+	Version      string                `json:"version"`
+	Protocol     int                   `json:"protocol"`
+	OS           string                `json:"os"`
+	Arch         string                `json:"arch"`
+	Socket       string                `json:"socket"`
+	StateDir     string                `json:"state_dir"`
+	Degraded     bool                  `json:"degraded"`
 	Capabilities map[string]Capability `json:"capabilities"`
 }
 

@@ -25,33 +25,34 @@ type Project struct {
 }
 
 type Workspace struct {
-	WorkspaceID   string `json:"workspace_id"`
-	ProjectID     string `json:"project_id"`
-	Path          string `json:"path"`
-	GitDir        string `json:"git_dir"`
-	Branch        string `json:"branch"`
-	Head          string `json:"head"`
-	Detached      bool   `json:"detached"`
-	Bare          bool   `json:"bare"`
-	Locked        bool   `json:"locked"`
-	Prunable      bool   `json:"prunable"`
-	IsMain        bool   `json:"is_main"`
-	Pinned        bool   `json:"pinned"`
-	Archived      bool   `json:"archived"`
-	Template      string `json:"template,omitempty"`
-	LastSeenAt    int64  `json:"last_seen_at"`
-	LastOpenedAt  int64  `json:"last_opened_at"`
-	StatusNote    string `json:"status_note,omitempty"`
-	ProjectName   string `json:"project_name,omitempty"`
-	ProjectAlias  string `json:"project_alias,omitempty"`
-	Group         string `json:"group,omitempty"`
+	WorkspaceID  string `json:"workspace_id"`
+	ProjectID    string `json:"project_id"`
+	Path         string `json:"path"`
+	GitDir       string `json:"git_dir"`
+	Branch       string `json:"branch"`
+	Head         string `json:"head"`
+	Detached     bool   `json:"detached"`
+	Bare         bool   `json:"bare"`
+	Locked       bool   `json:"locked"`
+	Prunable     bool   `json:"prunable"`
+	IsMain       bool   `json:"is_main"`
+	Pinned       bool   `json:"pinned"`
+	Archived     bool   `json:"archived"`
+	Provisioned  bool   `json:"provisioned"`
+	Template     string `json:"template,omitempty"`
+	LastSeenAt   int64  `json:"last_seen_at"`
+	LastOpenedAt int64  `json:"last_opened_at"`
+	StatusNote   string `json:"status_note,omitempty"`
+	ProjectName  string `json:"project_name,omitempty"`
+	ProjectAlias string `json:"project_alias,omitempty"`
+	Group        string `json:"group,omitempty"`
 }
 
 type WorkspaceFilter struct {
-	ProjectID      string
+	ProjectID       string
 	IncludeArchived bool
-	OnlyArchived   bool
-	PinnedOnly     bool
+	OnlyArchived    bool
+	PinnedOnly      bool
 }
 
 func (s *Store) UpsertProject(ctx context.Context, commonDir, name, rootDir string) (string, error) {
@@ -243,7 +244,7 @@ func b2i(b bool) int {
 
 const wsSelect = `
     SELECT w.workspace_id, w.project_id, w.path, w.git_dir, w.branch, w.head, w.detached, w.bare, w.locked, w.prunable, w.is_main,
-           w.pinned, w.archived, w.template, w.last_seen_at, w.last_opened_at, w.status_note,
+           w.pinned, w.archived, w.template, w.last_seen_at, w.last_opened_at, w.provisioned, w.status_note,
            p.name, p.alias, p.grp
     FROM workspaces w JOIN projects p ON p.project_id = w.project_id`
 
@@ -251,12 +252,13 @@ func scanWorkspaces(rows *sql.Rows) ([]Workspace, error) {
 	out := []Workspace{}
 	for rows.Next() {
 		var w Workspace
-		var det, bare, locked, prunable, main, pin, arch int
-		if err := rows.Scan(&w.WorkspaceID, &w.ProjectID, &w.Path, &w.GitDir, &w.Branch, &w.Head, &det, &bare, &locked, &prunable, &main, &pin, &arch, &w.Template, &w.LastSeenAt, &w.LastOpenedAt, &w.StatusNote, &w.ProjectName, &w.ProjectAlias, &w.Group); err != nil {
+		var det, bare, locked, prunable, main, pin, arch, prov int
+		if err := rows.Scan(&w.WorkspaceID, &w.ProjectID, &w.Path, &w.GitDir, &w.Branch, &w.Head, &det, &bare, &locked, &prunable, &main, &pin, &arch, &w.Template, &w.LastSeenAt, &w.LastOpenedAt, &prov, &w.StatusNote, &w.ProjectName, &w.ProjectAlias, &w.Group); err != nil {
 			return nil, err
 		}
 		w.Detached, w.Bare, w.Locked, w.Prunable, w.IsMain = det != 0, bare != 0, locked != 0, prunable != 0, main != 0
 		w.Pinned, w.Archived = pin != 0, arch != 0
+		w.Provisioned = prov != 0
 		out = append(out, w)
 	}
 	return out, rows.Err()

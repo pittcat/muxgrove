@@ -107,7 +107,8 @@ func TestInventoryRenameMissingLockedAndConcurrentAdd(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			r, code, _ := env.RunCLI(t, []string{"project", "add", repo}, support.CLIOptions{})
+			r, code, stderr := env.RunCLI(t, []string{"project", "add", repo}, support.CLIOptions{})
+			_ = stderr
 			codes[idx] = code
 			okFlags[idx] = r.OK
 		}(i)

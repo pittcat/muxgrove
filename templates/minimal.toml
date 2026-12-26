@@ -1,0 +1,10 @@
+name = "minimal"
+default = false
+
+[[windows]]
+name = "editor"
+
+[[windows.panes]]
+role = "editor"
+command = ["nvim"]
+focus = true

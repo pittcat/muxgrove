@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,22 +27,64 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	dsn := fmt.Sprintf("file:%s?_txlock=immediate&_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)", path)
-	db, err := sql.Open("sqlite", dsn)
+	dsn := fmt.Sprintf("file:%s?_txlock=immediate&_pragma=busy_timeout(10000)", path)
+	var db *sql.DB
+	var err error
+	for attempt := 0; attempt < 20; attempt++ {
+		db, err = sql.Open("sqlite", dsn)
+		if err != nil {
+			return nil, err
+		}
+		db.SetMaxOpenConns(1)
+		if _, err = db.ExecContext(ctx, `PRAGMA busy_timeout=10000`); err != nil {
+			db.Close()
+			time.Sleep(time.Duration(25+attempt*25) * time.Millisecond)
+			continue
+		}
+		if _, err = db.ExecContext(ctx, `PRAGMA journal_mode=WAL`); err != nil {
+			db.Close()
+			if isBusyErr(err) {
+				time.Sleep(time.Duration(25+attempt*25) * time.Millisecond)
+				continue
+			}
+			return nil, err
+		}
+		_, err = db.ExecContext(ctx, `PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;`)
+		if err == nil {
+			break
+		}
+		db.Close()
+		if isBusyErr(err) {
+			time.Sleep(time.Duration(25+attempt*25) * time.Millisecond)
+			continue
+		}
+		return nil, err
+	}
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
-	if err := db.PingContext(ctx); err != nil {
-		db.Close()
-		return nil, err
-	}
 	s := &Store{db: db, path: path}
-	if err := s.migrate(ctx); err != nil {
-		db.Close()
-		return nil, err
+	for attempt := 0; attempt < 20; attempt++ {
+		err = s.migrate(ctx)
+		if err == nil {
+			return s, nil
+		}
+		if !isBusyErr(err) {
+			db.Close()
+			return nil, err
+		}
+		time.Sleep(time.Duration(25+attempt*25) * time.Millisecond)
 	}
-	return s, nil
+	db.Close()
+	return nil, err
+}
+
+func isBusyErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "locked") || strings.Contains(msg, "busy")
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -54,6 +97,11 @@ func (s *Store) migrate(ctx context.Context) error {
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
 		return err
+	}
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE workspaces ADD COLUMN provisioned INTEGER NOT NULL DEFAULT 0`); err != nil {
+		if !strings.Contains(err.Error(), "duplicate column name") {
+			return err
+		}
 	}
 	return tx.Commit()
 }

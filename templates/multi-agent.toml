@@ -1,0 +1,25 @@
+name = "multi-agent"
+
+[[windows]]
+name = "dev"
+
+[[windows.panes]]
+role = "editor"
+command = ["nvim"]
+focus = true
+
+[[windows]]
+name = "agents"
+
+[[windows.panes]]
+role = "claude"
+provider = "claude"
+
+[[windows.panes]]
+role = "codex"
+provider = "codex"
+
+[windows.panes.split]
+target = "claude"
+direction = "right"
+size = 50

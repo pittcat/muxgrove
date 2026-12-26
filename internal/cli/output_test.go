@@ -57,11 +57,11 @@ func TestErrorEnvelopeCodesAndPhases(t *testing.T) {
 
 func TestExitCodeMapping(t *testing.T) {
 	cases := map[string]int{
-		CodeInvalidInput:      ExitInvalid,
-		CodeConflict:          ExitConflict,
+		CodeInvalidInput:        ExitInvalid,
+		CodeConflict:            ExitConflict,
 		CodeConfirmationRequire: ExitConflict,
-		CodeDependencyMissing: ExitDependency,
-		CodePartial:           ExitPartial,
+		CodeDependencyMissing:   ExitDependency,
+		CodePartial:             ExitPartial,
 	}
 	for c, want := range cases {
 		if got := exitForCode(c); got != want {

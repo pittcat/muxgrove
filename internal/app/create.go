@@ -19,30 +19,30 @@ import (
 )
 
 type CreateResult struct {
-	OperationID    string            `json:"operation_id"`
-	Phase          string            `json:"phase"`
-	CompletedPhases []string         `json:"completed_phases"`
-	WorkspaceID    string            `json:"workspace_id,omitempty"`
-	Path           string            `json:"path,omitempty"`
-	Branch         string            `json:"branch"`
-	CreatedBranch  bool              `json:"created_branch"`
-	WorktreeReused bool              `json:"worktree_reused"`
-	ResidualPath   string            `json:"residual_path,omitempty"`
-	Open           *OpenResult       `json:"open,omitempty"`
+	OperationID     string      `json:"operation_id"`
+	Phase           string      `json:"phase"`
+	CompletedPhases []string    `json:"completed_phases"`
+	WorkspaceID     string      `json:"workspace_id,omitempty"`
+	Path            string      `json:"path,omitempty"`
+	Branch          string      `json:"branch"`
+	CreatedBranch   bool        `json:"created_branch"`
+	WorktreeReused  bool        `json:"worktree_reused"`
+	ResidualPath    string      `json:"residual_path,omitempty"`
+	Open            *OpenResult `json:"open,omitempty"`
 }
 
 type createOptions struct {
-	Branch        string
-	Mode          string // "new" or "checkout" (or "auto")
-	StartPoint    string
-	TargetPath    string
-	ProjectRef    string
-	Background    bool
-	NoOpen        bool
-	OperationID   string
-	Template      string
-	Task          string
-	TaskRole      string
+	Branch      string
+	Mode        string // "new" or "checkout" (or "auto")
+	StartPoint  string
+	TargetPath  string
+	ProjectRef  string
+	Background  bool
+	NoOpen      bool
+	OperationID string
+	Template    string
+	Task        string
+	TaskRole    string
 }
 
 func parseCreateArgs(cctx *cli.Context, args []string) (createOptions, error) {

@@ -56,17 +56,18 @@ func CleanEnv(env []string) []string {
 	if effective == "" {
 		effective = lang
 	}
+	out := dedupEnv(kept)
 	if isUTF8Locale(effective) {
-		return kept
+		return out
 	}
-	out := make([]string, 0, len(kept)+1)
-	for _, kv := range kept {
+	filtered := out[:0]
+	for _, kv := range out {
 		if strings.HasPrefix(kv, "LC_ALL=") {
 			continue
 		}
-		out = append(out, kv)
+		filtered = append(filtered, kv)
 	}
-	return append(out, "LC_ALL=en_US.UTF-8")
+	return append(filtered, "LC_ALL=en_US.UTF-8")
 }
 
 func isUTF8Locale(v string) bool {
@@ -153,4 +154,22 @@ func (c *Context) LockDir() string {
 
 func (c *Context) String() string {
 	return fmt.Sprintf("socket=%s state=%s cwd=%s", c.Socket, c.StateDir, c.WorkDir)
+}
+
+func dedupEnv(env []string) []string {
+	idx := map[string]int{}
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		key, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if pos, exists := idx[key]; exists {
+			out[pos] = kv
+		} else {
+			idx[key] = len(out)
+			out = append(out, kv)
+		}
+	}
+	return out
 }

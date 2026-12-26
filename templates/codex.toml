@@ -1,0 +1,18 @@
+name = "codex"
+
+[[windows]]
+name = "dev"
+
+[[windows.panes]]
+role = "editor"
+command = ["nvim"]
+focus = true
+
+[[windows.panes]]
+role = "codex"
+provider = "codex"
+
+[windows.panes.split]
+target = "editor"
+direction = "right"
+size = 40

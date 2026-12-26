@@ -11,10 +11,10 @@ import (
 
 type ProjectItem struct {
 	store.Project
-	Available        bool   `json:"available"`
+	Available         bool   `json:"available"`
 	UnavailableReason string `json:"unavailable_reason,omitempty"`
-	WorktreeCount    int    `json:"worktree_count"`
-	ActiveCount      int    `json:"active_count"`
+	WorktreeCount     int    `json:"worktree_count"`
+	ActiveCount       int    `json:"active_count"`
 }
 
 type WorkspaceItem struct {

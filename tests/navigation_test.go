@@ -117,7 +117,7 @@ func TestAE1TwoSameNameReposSwitchAndReturn(t *testing.T) {
 	// Rename window and repeat open -> same session ID, no new session.
 	sessCountBefore := strings.Count(env.MustTmux(env.Socket1, "list-sessions", "-F", "#{session_id}"), "$")
 	env.MustTmux(env.Socket1, "rename-window", "-t", bRes.SessionID, "custom-renamed")
-	rRepeat, _ , _ := env.RunCLI(t, []string{"open", wsB, "--client", c2.Name}, support.CLIOptions{Socket: env.Socket1})
+	rRepeat, _, _ := env.RunCLI(t, []string{"open", wsB, "--client", c2.Name}, support.CLIOptions{Socket: env.Socket1})
 	bRepeat := openResult(t, rRepeat)
 	sessCountAfter := strings.Count(env.MustTmux(env.Socket1, "list-sessions", "-F", "#{session_id}"), "$")
 	if bRepeat.SessionID != bRes.SessionID || sessCountBefore != sessCountAfter {
@@ -200,7 +200,8 @@ func TestServerRestartGenerationIsolation(t *testing.T) {
 	wsID := workspaceIDByPath(t, env, repo)
 	r, code, _ := env.RunCLI(t, []string{"open", wsID, "--background"}, support.CLIOptions{Socket: env.Socket1})
 	if code != 0 {
-		b, _ := json.Marshal(r.Error); t.Fatalf("initial open failed: %s", b)
+		b, _ := json.Marshal(r.Error)
+		t.Fatalf("initial open failed: %s", b)
 	}
 	first := openResult(t, r)
 

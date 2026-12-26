@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
     template TEXT NOT NULL DEFAULT '',
     last_seen_at INTEGER NOT NULL DEFAULT 0,
     last_opened_at INTEGER NOT NULL DEFAULT 0,
+    provisioned INTEGER NOT NULL DEFAULT 0,
     status_note TEXT NOT NULL DEFAULT '',
     UNIQUE(project_id, path)
 );
