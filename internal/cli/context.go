@@ -34,14 +34,44 @@ func DefaultStateDir(home string) string {
 }
 
 func CleanEnv(env []string) []string {
-	out := make([]string, 0, len(env))
+	if env == nil {
+		env = os.Environ()
+	}
+	lcAll := ""
+	lang := ""
+	var kept []string
 	for _, kv := range env {
 		if strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "TMUX_TMPDIR=") {
 			continue
 		}
+		if strings.HasPrefix(kv, "LC_ALL=") {
+			lcAll = strings.TrimPrefix(kv, "LC_ALL=")
+		}
+		if strings.HasPrefix(kv, "LANG=") {
+			lang = strings.TrimPrefix(kv, "LANG=")
+		}
+		kept = append(kept, kv)
+	}
+	effective := lcAll
+	if effective == "" {
+		effective = lang
+	}
+	if isUTF8Locale(effective) {
+		return kept
+	}
+	out := make([]string, 0, len(kept)+1)
+	for _, kv := range kept {
+		if strings.HasPrefix(kv, "LC_ALL=") {
+			continue
+		}
 		out = append(out, kv)
 	}
-	return out
+	return append(out, "LC_ALL=en_US.UTF-8")
+}
+
+func isUTF8Locale(v string) bool {
+	u := strings.ToLower(v)
+	return strings.Contains(u, "utf-8") || strings.Contains(u, "utf8")
 }
 
 func SocketFromTmuxEnv(env []string) string {

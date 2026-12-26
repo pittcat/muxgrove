@@ -78,6 +78,7 @@ func (e *Env) TrackSocket(path string) {
 func (e *Env) BaseEnv() []string {
 	return []string{
 		"PATH=" + os.Getenv("PATH"),
+		"LC_ALL=en_US.UTF-8",
 		"HOME=" + e.Home,
 		"USER=muxgrove-test",
 		"XDG_DATA_HOME=" + e.XDGData,

@@ -34,9 +34,7 @@ type Git struct {
 }
 
 func New(env []string) *Git {
-	if env == nil {
-		env = cli.CleanEnv(os.Environ())
-	}
+	env = cli.CleanEnv(env)
 	return &Git{Env: env, Bin: "git"}
 }
 

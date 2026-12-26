@@ -1,0 +1,601 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"muxgrove/internal/cli"
+	"muxgrove/internal/git"
+	"muxgrove/internal/store"
+	"muxgrove/internal/tmux"
+)
+
+type FocusResult struct {
+	Requested bool   `json:"requested"`
+	Switched  bool   `json:"switched"`
+	Status    string `json:"status"` // switched, not_requested, switch_failed
+	Client    string `json:"client,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Target    string `json:"target,omitempty"` // session/window/pane ID actually focused
+}
+
+type OpenResult struct {
+	WorkspaceID  string      `json:"workspace_id"`
+	ProjectID    string      `json:"project_id"`
+	Path         string      `json:"path"`
+	SessionID    string      `json:"session_id"`
+	SessionName  string      `json:"session_name"`
+	Panes        map[string] string `json:"panes"`
+	Reused       bool        `json:"reused"`
+	Created      bool        `json:"created"`
+	Phase        string      `json:"phase"`
+	Generation   string      `json:"generation"`
+	Socket       string      `json:"socket"`
+	Focus        FocusResult `json:"focus"`
+	AttachCommand []string   `json:"attach_command,omitempty"`
+}
+
+// sanitizeSessionName builds a readable session name; tmux session IDs are used for targeting.
+func sanitizeSessionName(branch, path string, wsID string) string {
+	base := branch
+	if base == "" {
+		base = filepath.Base(path)
+	}
+	var b strings.Builder
+	for _, r := range base {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	s := strings.Trim(b.String(), "-")
+	if len(s) > 28 {
+		s = s[:28]
+	}
+	if s == "" {
+		s = "wt"
+	}
+	suffix := wsID
+	if len(suffix) > 8 {
+		suffix = suffix[:8]
+	}
+	return s + "-" + suffix
+}
+
+func resolveClient(ctx context.Context, tc *tmux.Client, cctx *cli.Context) string {
+	if cctx.Client != "" {
+		return cctx.Client
+	}
+	if pane := os.Getenv("TMUX_PANE"); pane != "" {
+		if cctx.Env != nil {
+			for _, kv := range cctx.Env {
+				if strings.HasPrefix(kv, "TMUX_PANE=") {
+					pane = strings.TrimPrefix(kv, "TMUX_PANE=")
+					break
+				}
+			}
+		}
+		if name, err := tc.RunChecked(ctx, "display-message", "-p", "-t", pane, "#{client_name}"); err == nil {
+			return strings.TrimSpace(name)
+		}
+	}
+	return ""
+}
+
+// VerifyBinding checks that a stored binding still corresponds to a managed
+// session on the same socket with matching generation, workspace ID and path.
+func VerifyBinding(ctx context.Context, tc *tmux.Client, b *store.Binding, ws *store.Workspace, sessions []tmux.SessionInfo) (live bool, conflict bool, reason string) {
+	if b == nil || b.Status != "active" {
+		return false, false, "binding not active"
+	}
+	for _, s := range sessions {
+		if s.ID == b.SessionID {
+			if s.Generation != b.Generation || s.WorkspaceID != ws.WorkspaceID {
+				return false, true, "session ID is in use by a different generation or workspace; refusing to operate on stale/foreign session"
+			}
+			if s.WorktreePath != "" && filepath.Clean(s.WorktreePath) != filepath.Clean(ws.Path) {
+				return false, true, "session path mismatch with workspace path"
+			}
+			return true, false, ""
+		}
+	}
+	return false, false, "session no longer exists on socket"
+}
+
+func (s *Service) OpenWorkspace(ctx context.Context, cctx *cli.Context, wsID string, templateOverride string, background bool, explicitClient bool) (*OpenResult, error) {
+	st, err := s.OpenStore(cctx)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+	g := s.Git(cctx)
+	ws, err := s.ResolveWorkspace(ctx, st, g, cctx, wsID)
+	if err != nil {
+		return nil, err
+	}
+	return s.OpenWorkspaceByID(ctx, cctx, st, g, ws, templateOverride, background, explicitClient)
+}
+
+// OpenWorkspaceByID performs preflight, binding verification, creation or reuse,
+// and (optionally) client switching. layoutFn can be plugged by U5 to build extra windows.
+var layoutFn func(ctx context.Context, cctx *cli.Context, tc *tmux.Client, st *store.Store, ws *store.Workspace, sess tmux.SessionInfo, panes map[string]string) (map[string]string, error)
+
+func SetLayoutBuilder(fn func(ctx context.Context, cctx *cli.Context, tc *tmux.Client, st *store.Store, ws *store.Workspace, sess tmux.SessionInfo, panes map[string]string) (map[string]string, error)) {
+	layoutFn = fn
+}
+
+func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *store.Store, g *git.Git, ws *store.Workspace, templateOverride string, background bool, explicitClient bool) (*OpenResult, error) {
+	if ws.Bare {
+		return nil, cli.NewError(cli.CodeInvalidInput, "bare repository has no worktree directory to open", cli.ExitInvalid)
+	}
+	if info, err := os.Stat(ws.Path); err != nil || !info.IsDir() {
+		return nil, cli.NewError(cli.CodeConflict, fmt.Sprintf("worktree path %s does not exist; recreate worktree first", ws.Path), cli.ExitConflict)
+	}
+	if ws.Locked {
+		// Locked worktrees can still be opened; lock only blocks removal.
+	}
+	tc := tmux.NewClient(cctx.Socket, cctx.Env)
+	if !tc.Available() {
+		return nil, cli.NewError(cli.CodeDependencyMissing, "tmux binary not found", cli.ExitDependency)
+	}
+
+	// Per workspace+socket lock held around external mutation to serialize concurrent opens.
+	lock, err := acquireLock(cctx, "open-"+ws.WorkspaceID+"-"+shortHash(cctx.Socket))
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Unlock()
+
+	// Re-read workspace from store after acquiring lock (path may have moved).
+	ws, err = st.GetWorkspace(ctx, ws.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+
+	res := &OpenResult{
+		WorkspaceID: ws.WorkspaceID,
+		ProjectID:   ws.ProjectID,
+		Path:        ws.Path,
+		Socket:      cctx.Socket,
+		Panes:       map[string]string{},
+	}
+
+	binding, berr := st.GetBinding(ctx, ws.WorkspaceID, cctx.Socket)
+	if berr != nil && !sqlErrNotFound(berr) {
+		return nil, berr
+	}
+
+	sessions, serr := tmux.ListManagedSessions(ctx, tc)
+	if serr != nil {
+		return nil, cli.NewError(cli.CodeDependencyMissing, "cannot query tmux server on socket "+cctx.Socket+": "+serr.Error(), cli.ExitDependency)
+	}
+
+	if binding != nil {
+		live, conflict, reason := VerifyBinding(ctx, tc, binding, ws, sessions)
+		if conflict {
+			return nil, cli.NewError(cli.CodeConflict, reason, cli.ExitConflict)
+		}
+		if live {
+			res.Reused = true
+			res.SessionID = binding.SessionID
+			res.Generation = binding.Generation
+			for _, s := range sessions {
+				if s.ID == binding.SessionID {
+					res.SessionName = s.Name
+				}
+			}
+			panes, perr := tmux.ListPanes(ctx, tc, binding.SessionID)
+			if perr == nil {
+				for _, p := range panes {
+					if p.Role != "" {
+						res.Panes[p.Role] = p.ID
+					}
+				}
+			}
+			// Merge any newly needed panes from template/layout repair if builder provided.
+			if layoutFn != nil {
+				updatedPanes, lerr := layoutFn(ctx, cctx, tc, st, ws, tmux.SessionInfo{ID: binding.SessionID}, res.Panes)
+				if lerr != nil {
+					res.Phase = "layout_repair"
+					return res, lerr
+				}
+				if updatedPanes != nil {
+					res.Panes = updatedPanes
+					_ = st.UpdateBindingPanes(ctx, ws.WorkspaceID, cctx.Socket, res.Panes)
+				}
+			}
+			res.Phase = "reused"
+		}
+	}
+
+	if res.SessionID == "" {
+		// Also check for an existing live session carrying this workspace ID (e.g. DB lost or binding row deleted).
+		gen := uuid.NewString()
+		for _, s := range sessions {
+			if s.WorkspaceID == ws.WorkspaceID {
+				// Found orphaned managed session; verify path and adopt only if generation consistent.
+				b := &store.Binding{WorkspaceID: ws.WorkspaceID, Socket: cctx.Socket, Generation: s.Generation, SessionID: s.ID, Status: "active"}
+				if live, _, _ := VerifyBinding(ctx, tc, b, ws, sessions); live {
+					res.Reused = true
+					res.SessionID = s.ID
+					res.SessionName = s.Name
+					res.Generation = s.Generation
+					panes, _ := tmux.ListPanes(ctx, tc, s.ID)
+					for _, p := range panes {
+						if p.Role != "" {
+							res.Panes[p.Role] = p.ID
+						}
+					}
+					_ = st.SaveBinding(ctx, &store.Binding{
+						WorkspaceID: ws.WorkspaceID, Socket: cctx.Socket, Generation: s.Generation,
+						SessionID: s.ID, SessionName: s.Name, Panes: res.Panes, Status: "active",
+					})
+					res.Phase = "reused"
+					break
+				}
+			}
+		}
+		if res.SessionID == "" {
+			name := sanitizeSessionName(ws.Branch, ws.Path, ws.WorkspaceID)
+			sess, panes, err := tmux.CreateSession(ctx, tc, name, ws.Path, ws.WorkspaceID, gen)
+			if err != nil {
+				return res, &cli.AppError{
+					Code: cli.CodeInternal, Exit: cli.ExitInternal, Message: "failed to create tmux session: " + err.Error(),
+					Phase: "tmux_session", Result: res, Cause: err,
+				}
+			}
+			res.Created = true
+			res.SessionID = sess.ID
+			res.SessionName = sess.Name
+			res.Generation = gen
+			res.Panes = panes
+			res.Phase = "session_created"
+
+			// Persist binding before layout/task dispatch so partial failures can be retried safely.
+			b := &store.Binding{
+				WorkspaceID: ws.WorkspaceID, Socket: cctx.Socket, Generation: gen,
+				SessionID: sess.ID, SessionName: sess.Name, Panes: res.Panes, Status: "active",
+			}
+			if err := st.SaveBinding(ctx, b); err != nil {
+				return res, err
+			}
+			if layoutFn != nil {
+				updatedPanes, lerr := layoutFn(ctx, cctx, tc, st, ws, sess, res.Panes)
+				if lerr != nil {
+					return res, &cli.AppError{
+						Code: cli.CodePartial, Exit: cli.ExitPartial, Partial: true,
+						Message: "session created but layout incomplete: " + lerr.Error(),
+						Phase:   "layout", Result: res, Cause: lerr,
+						Actions: []cli.Action{{Label: "Retry open to fill missing panes", Action: "open", Args: []string{"open", ws.WorkspaceID, "--workspace"}}},
+					}
+				}
+				if updatedPanes != nil {
+					res.Panes = updatedPanes
+					_ = st.UpdateBindingPanes(ctx, ws.WorkspaceID, cctx.Socket, res.Panes)
+				}
+			}
+		}
+	}
+
+	res.Focus = performFocus(ctx, cctx, tc, st, res.SessionID, pickFirstPane(res.Panes, "editor", "shell"), background, explicitClient)
+	st.TouchWorkspaceOpened(ctx, ws.WorkspaceID)
+	res.AttachCommand = []string{"tmux", "-S", cctx.Socket, "attach-session", "-t", res.SessionID}
+	if res.Focus.Status == "switch_failed" {
+		return res, &cli.AppError{
+			Code: cli.CodePartial, Exit: cli.ExitPartial, Partial: true,
+			Message: "workspace ready but client focus failed: " + res.Focus.Reason,
+			Phase:   "focus", Result: res,
+			Actions: []cli.Action{{Label: "Focus now", Action: "focus", Args: []string{"focus", ws.WorkspaceID}}},
+		}
+	}
+	return res, nil
+}
+
+func pickFirstPane(panes map[string]string, preferred ...string) string {
+	for _, p := range preferred {
+		if id, ok := panes[p]; ok && id != "" {
+			return id
+		}
+	}
+	// Deterministic order for map keys.
+	keys := make([]string, 0, len(panes))
+	for k := range panes {
+		keys = append(keys, k)
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	// Avoid importing sort separately by simple selection of smallest key.
+	minK := keys[0]
+	for _, k := range keys {
+		if k < minK {
+			minK = k
+		}
+	}
+	return panes[minK]
+}
+
+func performFocus(ctx context.Context, cctx *cli.Context, tc *tmux.Client, st *store.Store, sessionID, paneID string, background, explicitClient bool) FocusResult {
+	focus := FocusResult{Requested: !background}
+	if background {
+		focus.Status = "not_requested"
+		focus.Reason = "background open requested"
+		return focus
+	}
+	client := resolveClient(ctx, tc, cctx)
+	focus.Client = client
+	if client == "" {
+		focus.Status = "not_requested"
+		focus.Reason = "no tmux client context; session prepared without switching any client"
+		return focus
+	}
+	if !tc.ClientExists(ctx, client) {
+		focus.Status = "switch_failed"
+		focus.Reason = fmt.Sprintf("tmux client %q is not attached to socket %s", client, cctx.Socket)
+		return focus
+	}
+	target := sessionID
+	if paneID != "" && tc.TargetExists(ctx, "pane", paneID) {
+		target = paneID
+	}
+	fromSess, fromWin, fromPane, _ := tc.ClientLocation(ctx, client)
+	if err := tc.SwitchClient(ctx, client, target); err != nil {
+		focus.Status = "switch_failed"
+		focus.Reason = err.Error()
+		return focus
+	}
+	// Update history only after a successful switch that changed position.
+	if fromSess != sessionID || fromPane != target {
+		_ = st.RecordVisit(ctx, &store.Visit{
+			Socket: cctx.Socket, ClientID: client, WorkspaceID: workspaceIDForSession(st, sessionID),
+			ToSessionID: sessionID, ToPaneID: paneID,
+			FromSession: fromSess, FromWindow: fromWin, FromPane: fromPane,
+		})
+	}
+	focus.Status = "switched"
+	focus.Switched = true
+	focus.Target = target
+	return focus
+}
+
+func workspaceIDForSession(st *store.Store, sessionID string) string {
+	bs, err := st.ListBindings(context.Background(), "")
+	if err != nil {
+		return ""
+	}
+	for _, b := range bs {
+		if b.SessionID == sessionID && b.Status == "active" {
+			return b.WorkspaceID
+		}
+	}
+	return ""
+}
+
+func registerOpenHandlers(m map[string]HandlerFunc) {
+	m["open"] = handleOpen
+	m["last"] = handleLast
+	m["focus"] = handleFocus
+}
+
+func handleOpen(ctx context.Context, inv *Invocation) (any, []string, error) {
+	var wsRef string
+	background := false
+	explicitClient := inv.Ctx.Client != ""
+	for i := 0; i < len(inv.Args); i++ {
+		switch inv.Args[i] {
+		case "--background", "-b":
+			background = true
+		case "--client":
+			if i+1 < len(inv.Args) {
+				i++
+				inv.Ctx.Client = inv.Args[i]
+				explicitClient = true
+			}
+		case "--template":
+			if i+1 < len(inv.Args) {
+				i++
+				inv.Ctx.Template = inv.Args[i]
+			}
+		case "--workspace":
+			// value handled on next iteration if provided
+			if i+1 < len(inv.Args) {
+				i++
+				wsRef = inv.Args[i]
+			}
+		default:
+			if wsRef == "" {
+				wsRef = inv.Args[i]
+			}
+		}
+	}
+	res, err := inv.Service.OpenWorkspace(ctx, inv.Ctx, wsRef, inv.Ctx.Template, background, explicitClient)
+	if err != nil {
+		var ae *cli.AppError
+		if errors.As(err, &ae) && ae.Result != nil {
+			return ae.Result, nil, err
+		}
+		return res, nil, err
+	}
+	return res, nil, nil
+}
+
+func handleLast(ctx context.Context, inv *Invocation) (any, []string, error) {
+	background := false
+	for i := 0; i < len(inv.Args); i++ {
+		if inv.Args[i] == "--client" && i+1 < len(inv.Args) {
+			inv.Ctx.Client = inv.Args[i+1]
+			i++
+		} else if inv.Args[i] == "--background" {
+			background = true
+		}
+	}
+	tc := tmux.NewClient(inv.Ctx.Socket, inv.Ctx.Env)
+	client := resolveClient(ctx, tc, inv.Ctx)
+	if client == "" || !tc.ClientExists(ctx, client) {
+		return nil, nil, cli.NewError(cli.CodeInvalidInput, "cannot determine an attached tmux client for last", cli.ExitInvalid)
+	}
+	st, err := inv.Service.OpenStore(inv.Ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer st.Close()
+
+	v, err := st.LatestVisit(ctx, inv.Ctx.Socket, client)
+	if err == nil {
+		// Fallback order: pane -> window -> session.
+		if tc.TargetExists(ctx, "pane", v.FromPane) {
+			if err := tc.SwitchClient(ctx, client, v.FromPane); err == nil {
+				st.TouchWorkspaceOpened(ctx, v.WorkspaceID)
+				return map[string]any{"client": client, "switched": true, "target": v.FromPane, "kind": "pane", "from_win": v.FromWindow, "from_pane": v.FromPane}, nil, nil
+			}
+		}
+		if tc.TargetExists(ctx, "window", v.FromWindow) {
+			if err := tc.SwitchClient(ctx, client, v.FromWindow); err == nil {
+				return map[string]any{"client": client, "switched": true, "target": v.FromWindow, "kind": "window", "from_win": v.FromWindow, "from_pane": v.FromPane}, nil, nil
+			}
+		}
+		if tc.TargetExists(ctx, "session", v.FromSession) {
+			if err := tc.SwitchClient(ctx, client, v.FromSession); err == nil {
+				return map[string]any{"client": client, "switched": true, "target": v.FromSession, "kind": "session", "from_win": v.FromWindow, "from_pane": v.FromPane}, nil, nil
+			}
+		}
+	}
+	_ = background
+	// Fallback to tmux's own last session.
+	if err := runSwitchLast(ctx, tc, client); err != nil {
+		return nil, nil, cli.NewError(cli.CodeNotFound, "no previous location to return to: "+err.Error(), cli.ExitInvalid)
+	}
+	return map[string]any{"client": client, "switched": true, "kind": "last_session"}, nil, nil
+}
+
+func runSwitchLast(ctx context.Context, tc *tmux.Client, client string) error {
+	_, err := tc.RunChecked(ctx, "switch-client", "-c", client, "-l")
+	return err
+}
+
+func handleFocus(ctx context.Context, inv *Invocation) (any, []string, error) {
+	var ref, role string
+	for i := 0; i < len(inv.Args); i++ {
+		switch inv.Args[i] {
+		case "--client":
+			if i+1 < len(inv.Args) {
+				i++
+				inv.Ctx.Client = inv.Args[i]
+			}
+		case "--role":
+			if i+1 < len(inv.Args) {
+				i++
+				role = inv.Args[i]
+			}
+		case "--workspace":
+			if i+1 < len(inv.Args) {
+				i++
+				ref = inv.Args[i]
+			}
+		default:
+			if ref == "" {
+				ref = inv.Args[i]
+			}
+		}
+	}
+	st, err := inv.Service.OpenStore(inv.Ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer st.Close()
+	ws, err := inv.Service.ResolveWorkspace(ctx, st, inv.Service.Git(inv.Ctx), inv.Ctx, ref)
+	if err != nil {
+		return nil, nil, err
+	}
+	tc := tmux.NewClient(inv.Ctx.Socket, inv.Ctx.Env)
+	binding, err := st.GetBinding(ctx, ws.WorkspaceID, inv.Ctx.Socket)
+	if err != nil {
+		return nil, nil, cli.NewError(cli.CodeNotFound, "workspace has no binding on this socket; open it first", cli.ExitInvalid)
+	}
+	sessions, err := tmux.ListManagedSessions(ctx, tc)
+	if err != nil {
+		return nil, nil, err
+	}
+	live, conflict, reason := VerifyBinding(ctx, tc, binding, ws, sessions)
+	if conflict {
+		return nil, nil, cli.NewError(cli.CodeConflict, reason, cli.ExitConflict)
+	}
+	if !live {
+		return nil, nil, cli.NewError(cli.CodeNotFound, "workspace session is not running on this socket", cli.ExitInvalid)
+	}
+	panes, err := tmux.ListPanes(ctx, tc, binding.SessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	paneID := ""
+	for _, p := range panes {
+		if role != "" && p.Role == role {
+			paneID = p.ID
+			break
+		}
+	}
+	if role != "" && paneID == "" {
+		return nil, nil, cli.NewError(cli.CodeNotFound, "no pane with role "+role, cli.ExitInvalid)
+	}
+	if paneID == "" {
+		paneID = pickFirstPane(binding.Panes, "editor", "shell")
+	}
+	f := performFocus(ctx, inv.Ctx, tc, st, binding.SessionID, paneID, false, true)
+	if f.Status != "switched" {
+		return map[string]any{"focus": f}, nil, cli.NewError(cli.CodeConflict, f.Reason, cli.ExitConflict)
+	}
+	return map[string]any{"focus": f, "session_id": binding.SessionID, "pane_id": paneID}, nil, nil
+}
+
+// enrichListRunning merges live tmux session info per socket with batched queries (one list-sessions per socket).
+func enrichListRunning(ctx context.Context, cctx *cli.Context, st *store.Store, items []WorkspaceItem) {
+	bindings, err := st.ListBindings(ctx, "")
+	if err != nil || len(bindings) == 0 {
+		return
+	}
+	sockets := map[string]bool{}
+	for _, b := range bindings {
+		if b.Status == "active" {
+			sockets[b.Socket] = true
+		}
+	}
+	sessionsBySock := map[string][]tmux.SessionInfo{}
+	clientsBySock := map[string]*tmux.Client{}
+	for sock := range sockets {
+		tc := tmux.NewClient(sock, cctx.Env)
+		sessions, err := tmux.ListManagedSessions(ctx, tc)
+		if err != nil {
+			continue
+		}
+		clientsBySock[sock] = tc
+		sessionsBySock[sock] = sessions
+	}
+	for i := range items {
+		ws := &items[i]
+		b, err := st.GetBinding(ctx, ws.WorkspaceID, cctx.Socket)
+		if err != nil || b.Status != "active" {
+			continue
+		}
+		tc, ok := clientsBySock[cctx.Socket]
+		if !ok {
+			continue
+		}
+		_ = tc
+		live, _, _ := VerifyBinding(ctx, tc, b, &ws.Workspace, sessionsBySock[cctx.Socket])
+		if !live {
+			_ = st.SetBindingStatus(ctx, ws.WorkspaceID, cctx.Socket, "stale")
+			continue
+		}
+		if !ws.Archived {
+			ws.Running = true
+			ws.State = "running"
+		}
+	}
+}

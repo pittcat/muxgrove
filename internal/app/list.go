@@ -322,6 +322,7 @@ func handleList(ctx context.Context, inv *Invocation) (any, []string, error) {
 			res.Workspaces = append(res.Workspaces, item)
 		}
 	}
+	enrichListRunning(ctx, inv.Ctx, st, res.Workspaces)
 	return res, warnings, nil
 }
 

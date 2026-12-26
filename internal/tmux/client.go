@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 
@@ -25,10 +24,7 @@ type RunResult struct {
 }
 
 func NewClient(socket string, env []string) *Client {
-	if env == nil {
-		env = cli.CleanEnv(os.Environ())
-	}
-	return &Client{Socket: socket, Env: env, Bin: "tmux"}
+	return &Client{Socket: socket, Env: cli.CleanEnv(env), Bin: "tmux"}
 }
 
 func (c *Client) Available() bool {
