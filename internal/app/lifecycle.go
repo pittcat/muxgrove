@@ -79,10 +79,19 @@ func (s *Service) buildPreflight(ctx context.Context, st *store.Store, g *git.Gi
 		Path: ws.Path, Branch: ws.Branch, IsMain: ws.IsMain, Locked: ws.Locked,
 		Reasons: []string{}, Environments: []EnvImpact{},
 	}
-	if kind == "remove" && ws.IsMain {
+	if wts, werr := g.ListWorktrees(ctx, ws.Path); werr == nil {
+		for _, wt := range wts {
+			if resolvedCleanPath(wt.Path) == resolvedCleanPath(ws.Path) {
+				p.Locked = wt.Locked
+				p.IsMain = wt.IsMain
+				break
+			}
+		}
+	}
+	if kind == "remove" && p.IsMain {
 		p.Reasons = append(p.Reasons, "main worktree cannot be removed")
 	}
-	if kind == "remove" && ws.Locked {
+	if kind == "remove" && p.Locked {
 		p.Reasons = append(p.Reasons, "worktree is locked")
 	}
 	// Check actual filesystem existence before git status.

@@ -83,7 +83,7 @@ func runHookIngest(ctx context.Context, inv *Invocation) (any, []string, error) 
 	if (ec.WorkspaceID == "" || ec.Role == "" || ec.Generation == "") && paneID != "" {
 		out, err := tc.RunChecked(ctx, "display-message", "-p", "-t", paneID, "#{@muxgrove_window_workspace}\t#{@muxgrove_window_generation}\t#{@muxgrove_workspace}\t#{@muxgrove_generation}\t#{@muxgrove_role}\t#{session_id}")
 		if err == nil {
-			f := strings.Split(strings.TrimSpace(out), "\t")
+			f := strings.Split(strings.TrimRight(out, "\r\n"), "\t")
 			for len(f) < 6 {
 				f = append(f, "")
 			}

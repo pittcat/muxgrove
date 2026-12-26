@@ -154,17 +154,22 @@ function M.stop(opts, cb)
         end)
         return
     end
+    local req_opts = { socket = opts.socket, timeout = opts.timeout, placement = opts.placement }
     local args = { "stop", ws_id }
     if opts.confirm_token then
         vim.list_extend(args, { "--confirm", opts.confirm_token })
         client.request(args, function(err, res)
             cb(err, res)
-        end, {})
+        end, req_opts)
         return
     end
     client.request(args, function(err, res, meta)
         if err and err.code == "confirmation_required" and type(res) == "table" and res.confirm_token then
             local preflight = res
+            if preflight.blocked then
+                cb({ code = "conflict", message = "stop blocked by preflight: " .. table.concat(preflight.reasons or {}, "; "), preflight = preflight }, preflight)
+                return
+            end
             local on_decision = function(approved)
                 if not approved then
                     cb(nil, { cancelled = true, preflight = preflight })
@@ -173,7 +178,7 @@ function M.stop(opts, cb)
                 local confirm_args = { "stop", ws_id, "--confirm", preflight.confirm_token }
                 client.request(confirm_args, function(cerr, cres)
                     cb(cerr, cres)
-                end, {})
+                end, req_opts)
             end
             if opts.confirm then
                 local ok, ret = pcall(opts.confirm, preflight, on_decision)
@@ -200,7 +205,7 @@ function M.stop(opts, cb)
             return
         end
         cb(err, res, meta)
-    end, {})
+    end, req_opts)
 end
 
 ---Two-step remove with impact display and UI confirmation. Cancel makes no destructive call.
@@ -229,10 +234,11 @@ function M.remove(opts, cb)
         end)
         return
     end
+    local req_opts = { socket = opts.socket, timeout = opts.timeout, placement = opts.placement }
     local args = { "remove", ws_id }
     if opts.confirm_token then
         vim.list_extend(args, { "--confirm", opts.confirm_token })
-        client.request(args, function(err, res) cb(err, res) end, {})
+        client.request(args, function(err, res) cb(err, res) end, req_opts)
         return
     end
     client.request(args, function(err, res)
@@ -249,7 +255,7 @@ function M.remove(opts, cb)
                 end
                 client.request({ "remove", ws_id, "--confirm", preflight.confirm_token }, function(cerr, cres)
                     cb(cerr, cres)
-                end, {})
+                end, req_opts)
             end
             if opts.confirm then
                 local ok, ret = pcall(opts.confirm, preflight, on_decision)
@@ -274,7 +280,7 @@ function M.remove(opts, cb)
             return
         end
         cb(err, res)
-    end, {})
+    end, req_opts)
 end
 
 function M.focus_agent(item, opts, cb)

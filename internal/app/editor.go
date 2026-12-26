@@ -103,7 +103,7 @@ func handleEditorCmd(ctx context.Context, inv *Invocation) (any, []string, error
 		if err != nil {
 			return map[string]any{"registered": false, "reason": "pane not found on socket"}, nil, nil
 		}
-		f := strings.Split(strings.TrimSpace(out), "\t")
+		f := strings.Split(strings.TrimRight(out, "\r\n"), "\t")
 		for len(f) < 6 {
 			f = append(f, "")
 		}
@@ -261,20 +261,27 @@ func handleEditorCmd(ctx context.Context, inv *Invocation) (any, []string, error
 		}
 		res.FileExists = true
 
-		// Find editor RPC from panes of verified session on this socket.
-		if res.SessionID == "" {
-			res.Reason = "workspace session not running"
-			return res, nil, nil
-		}
+		// Find editor RPC only within the target environment (bound session or tagged window).
 		binding, _ := st.GetBinding(ctx, ws.WorkspaceID, inv.Ctx.Socket)
 		tc := tmux.NewClient(inv.Ctx.Socket, inv.Ctx.Env)
-		if binding == nil || binding.Status != "active" {
-			res.Reason = "no active binding on socket"
+		winEnv, _ := tmux.ResolveWindowEnvironment(ctx, tc, ws.WorkspaceID)
+		var panes []tmux.PaneInfo
+		var perr error
+		if inv.Ctx.Placement == "window" && winEnv != nil {
+			res.SessionID = winEnv.SessionID
+			panes, perr = tmux.ListPanesInWindow(ctx, tc, winEnv.WindowID)
+		} else if binding != nil && binding.Status == "active" {
+			res.SessionID = binding.SessionID
+			panes, perr = tmux.ListPanes(ctx, tc, binding.SessionID)
+		} else if winEnv != nil {
+			res.SessionID = winEnv.SessionID
+			panes, perr = tmux.ListPanesInWindow(ctx, tc, winEnv.WindowID)
+		} else {
+			res.Reason = "workspace environment is not running on socket"
 			return res, nil, nil
 		}
-		panes, perr := tmux.ListPanes(ctx, tc, binding.SessionID)
 		if perr != nil {
-			res.Reason = "cannot list session panes: " + perr.Error()
+			res.Reason = "cannot list environment panes: " + perr.Error()
 			return res, nil, nil
 		}
 		type cand struct{ id, rpc, role string }
@@ -304,7 +311,7 @@ func handleEditorCmd(ctx context.Context, inv *Invocation) (any, []string, error
 			res.PaneID = chosen.id
 			res.NvimRPC = chosen.rpc
 		} else {
-			res.Reason = "no managed Neovim RPC registered in session panes"
+			res.Reason = "no managed Neovim RPC registered in environment panes"
 		}
 		return res, nil, nil
 	}

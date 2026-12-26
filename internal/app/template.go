@@ -119,6 +119,9 @@ func handleTemplateCmd(ctx context.Context, inv *Invocation) (any, []string, err
 
 	case "preview":
 		tmplName, workspaceRef, projRef := parseTemplateSubFlags(rest)
+		if tmplName == "" {
+			tmplName = inv.Ctx.Template
+		}
 		resolved, proj, err := previewResolve(ctx, st, g, inv, tmplName, workspaceRef, projRef)
 		if err != nil {
 			return nil, nil, &cli.AppError{Code: cli.CodeInvalidInput, Exit: cli.ExitInvalid, Phase: "preview", Message: err.Error()}

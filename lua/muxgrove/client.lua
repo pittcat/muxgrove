@@ -178,7 +178,9 @@ function M.request(args, cb, opts)
                 return
             end
             if exit_code ~= 0 and (not out.stdout or trim(out.stdout) == "") then
-                cb(make_error("cli_exit", trim(out.stderr or "muxgrove failed"), { exit_code = exit_code }), nil, { exit_code = exit_code })
+                local stderr_trim = trim(out.stderr)
+                local msg = stderr_trim ~= "" and stderr_trim or ("muxgrove exited with code " .. tostring(exit_code))
+                cb(make_error("cli_exit", msg, { exit_code = exit_code }), nil, { exit_code = exit_code })
                 return
             end
             local env, derr = decode_envelope(out.stdout, exit_code)
@@ -222,7 +224,9 @@ function M.request_sync(args, opts)
     local out = sysobj:wait(opts.timeout or 8000)
     local exit_code = out and out.code or -1
     if exit_code ~= 0 and (not out.stdout or trim(out.stdout) == "") then
-        return make_error("cli_exit", trim(out.stderr or "failed"), { exit_code = exit_code }), nil, exit_code
+        local stderr_trim = trim(out.stderr)
+        local msg = stderr_trim ~= "" and stderr_trim or ("muxgrove exited with code " .. tostring(exit_code))
+        return make_error("cli_exit", msg, { exit_code = exit_code }), nil, exit_code
     end
     local env, derr = decode_envelope(out.stdout, exit_code)
     if derr then
@@ -286,7 +290,7 @@ function M.open(opts, cb)
     if opts.resume then
         table.insert(args, opts.resume)
     end
-    M.request(args, cb, { tag = opts.tag, placement = opts.placement })
+    M.request(args, cb, { tag = opts.tag, placement = opts.placement, socket = opts.socket, timeout = opts.timeout, client = opts.client })
 end
 
 function M.last(opts, cb)
@@ -295,7 +299,7 @@ function M.last(opts, cb)
     if opts.client then
         vim.list_extend(args, { "--client", opts.client })
     end
-    M.request(args, cb, {})
+    M.request(args, cb, { socket = opts.socket, placement = opts.placement, timeout = opts.timeout })
 end
 
 function M.create(opts, cb)
@@ -326,7 +330,7 @@ function M.create(opts, cb)
     if opts.task_role and opts.task_role ~= "" then
         vim.list_extend(args, { "--task-role", opts.task_role })
     end
-    M.request(args, cb, { tag = nil, placement = opts.placement })
+    M.request(args, cb, { tag = nil, placement = opts.placement, socket = opts.socket, timeout = opts.timeout })
 end
 
 function M.project_add(path, cb)

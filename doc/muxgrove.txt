@@ -139,8 +139,8 @@ blocks (with reasons) and cancel/success outcomes via `vim.notify` by default.
 fzf-lua main picker keys (workspaces first, `[action]` entries below, hidden
 index field before tab delimiter, aligned columns):
   `enter` / `ctrl-o`  open foreground
-  `ctrl-b`            open in background (keeps picker open, refreshes in place)
-  `ctrl-p`            pin / unpin (refreshes in place)
+  `ctrl-b`            open in background (keeps picker open, refreshes list; pin/bg-open feedback appears in the header line)
+  `ctrl-p`            pin / unpin (refreshes list; feedback appears in the header line)
   `ctrl-s`            stop selected workspace (confirmation, then refreshes list)
   `ctrl-d`            remove selected workspace (confirmation, then refreshes)
   `ctrl-f`            diff current buffer against selected workspace

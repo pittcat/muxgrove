@@ -215,7 +215,7 @@ muxgrove template trust --project <project-id> --json
 - 选择器支持内置 `vim.ui.select`、Snacks（关闭文件预览窗、分段高亮格式化）与 fzf-lua（窗口标题、快捷键
   header、对齐列与缩短路径、`[action]` 前缀分组、`no_hide = true`）；fzf-lua 主选择器快捷键：`enter`/`ctrl-o`
   前台打开、`ctrl-b` 后台打开、`ctrl-p` 置顶、`ctrl-s` 停止、`ctrl-d` 删除、`ctrl-f` diff、`ctrl-a` 动作菜单、
-  `ctrl-x` 切换项目/全局范围、`ctrl-r` 刷新（切范围与刷新复用原窗口并保留搜索词）。二级菜单与确认框跟随
+  `ctrl-x` 切换项目/全局范围、`ctrl-r` 刷新（切范围与刷新复用原窗口并保留搜索词；`ctrl-p`/`ctrl-b` 的操作反馈直接显示在刷新后的 picker header 中，不触发 hit-enter 或打断搜索）。二级菜单与确认框跟随
   `picker`/`adapter` 设置并支持 `ui_select`/`ui_input` 透传。`Session:close()` 会真正关闭已打开的浮窗；
   `client.list` 默认按 scope 区分请求 tag，不同范围并发查询互不丢弃回调。
 - `edit_in_worktree` 只连接受管且绑定匹配的 pane 上登记的本地 Neovim RPC；目标文件缺失或软链接越界时不新建

@@ -272,7 +272,8 @@ conflicts become `unknown`.
   distinct `[action]` prefix, `no_hide = true`). fzf-lua keys: `enter`/`ctrl-o` open,
   `ctrl-b` background open, `ctrl-p` pin/unpin, `ctrl-s` stop, `ctrl-d` remove,
   `ctrl-f` diff, `ctrl-a` item actions, `ctrl-x` toggle scope, `ctrl-r` refresh
-  (scope/refresh reuse the window and preserve the search query). Menus and
+  (scope/refresh reuse the window and preserve the search query; pin/bg-open feedback
+  appears in the refreshed header line without hit-enter prompts). Menus and
   confirmations follow `picker` / `adapter` and honor `ui_select` / `ui_input`.
   Selections use item tables / workspace IDs, never parsing display strings.
 - Cross-worktree file continuity connects only to Neovim RPC addresses registered

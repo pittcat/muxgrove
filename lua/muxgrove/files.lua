@@ -202,7 +202,7 @@ function M.diff_with_worktree(opts, cb)
         vim.cmd("diffthis")
         vim.cmd("diffupdate")
         cb(nil, { diff_opened = true, target_path = res.target_path, buffers = { scratch1, scratch2 } })
-    end, {})
+    end, { socket = opts.socket, timeout = opts.timeout, placement = opts.placement })
 end
 
 return M

@@ -5,7 +5,29 @@ local M = {}
 
 M.resolve_adapter = ui.resolve_adapter
 
-local function default_notify(msg, level)
+local function default_notify(adapter, msg, level)
+    if adapter == "fzf-lua" then
+        local s = tostring(msg or ""):gsub("\r?\n", " ")
+        local maxw = math.max(24, (vim.o.columns or 80) - 8)
+        if vim.fn.strdisplaywidth(s) > maxw then
+            local n = vim.fn.strchars(s)
+            local out, width = {}, 0
+            for i = 0, n - 1 do
+                local ch = vim.fn.strcharpart(s, i, 1)
+                local cw = vim.fn.strdisplaywidth(ch)
+                if width + cw > maxw - 1 then break end
+                out[#out + 1] = ch
+                width = width + cw
+            end
+            s = table.concat(out) .. "…"
+        end
+        local is_err = level ~= nil and level >= vim.log.levels.ERROR
+        local function echo_now()
+            vim.api.nvim_echo({ { s, is_err and "ErrorMsg" or "Normal" } }, false, { verbose = false, err = is_err or nil })
+        end
+        if vim.in_fast_event() then vim.schedule(echo_now) else echo_now() end
+        return
+    end
     ui.notify(msg, level)
 end
 
@@ -157,7 +179,7 @@ function Session.new(opts)
     self._fzf_win = nil
     self._fzf_buf = nil
     self._win_closing = false
-    self.notify = opts.notify or default_notify
+    self.notify = opts.notify or function(msg, level) default_notify(self.adapter, msg, level) end
     self.api = opts.api or require("muxgrove")
     self.on_done = opts.on_done
     return self
@@ -271,7 +293,7 @@ local FZF_HEADER = table.concat({
     "ctrl-r:refresh",
 }, "  ")
 
-function Session:_show_fzf(cb)
+function Session:_show_fzf(cb, opts)
     local ok, fzf = pcall(require, "fzf-lua")
     if not (ok and type(fzf.fzf_exec) == "function") then
         return false
@@ -350,11 +372,15 @@ function Session:_show_fzf(cb)
         end
     end
 
+    local function reopen_notice(q, note)
+        if self.closed then return end
+        self:refresh({ query = q, header_extra = note.msg })
+    end
+
     local actions = {
         default = open_fg,
         ["ctrl-o"] = open_fg,
         ["ctrl-b"] = {
-            reuse = true,
             header = "open background",
             fn = function(selected, fzf_opts)
                 local q = query_of(fzf_opts)
@@ -363,20 +389,25 @@ function Session:_show_fzf(cb)
                 if entry._kind == "action" then
                     self:on_choice(entry)
                 else
-                    self:open_item(entry, true, { on_done = reopen_list(q) })
+                    local note = {}
+                    self:open_item(entry, true, {
+                        notice_to_cb = function(m, l) note.msg, note.level = m, l end,
+                        on_done = function() reopen_notice(q, note) end,
+                    })
                 end
             end,
         },
         ["ctrl-p"] = {
-            reuse = true,
             header = "pin/unpin",
             fn = function(selected, fzf_opts)
                 local q = query_of(fzf_opts)
                 local entry = entry_for(selected)
                 if not entry or entry._kind ~= "workspace" then return end
+                local note = {}
                 self:run_item_op("pin", entry, {
+                    notice_to_cb = function(m, l) note.msg, note.level = m, l end,
                     on_done = function(err)
-                        if not err then reopen_list(q)() end
+                        if not err then reopen_notice(q, note) end
                     end,
                 })
             end,
@@ -464,12 +495,19 @@ function Session:_show_fzf(cb)
         ["--tiebreak"] = "index",
     }, self.opts.fzf_opts or {})
 
+    local header_text = FZF_HEADER
+    if opts and opts.header_extra and opts.header_extra ~= "" then
+        local extra = tostring(opts.header_extra):gsub("[\r\n]+", " ")
+        local maxw = math.max(24, (vim.o.columns or 80) - 12)
+        if vim.fn.strdisplaywidth(extra) > maxw then extra = fit_col(extra, maxw) end
+        header_text = FZF_HEADER .. "\n" .. extra
+    end
     local fopts = {
         prompt = string.format("MuxGrove (%s)> ", self.scope),
         no_hide = true,
         no_resume = true,
         query = self.query or "",
-        header = FZF_HEADER,
+        header = header_text,
         winopts = winopts,
         keymap = keymap,
         fzf_opts = fzf_opts,
@@ -584,14 +622,16 @@ function Session:open_item(item, background, o)
             if err.code == "trust_required" and err.result then
                 self:offer_trust(item, err, background, o)
             else
-                self.notify("open failed: " .. (err.message or tostring(err)), vim.log.levels.ERROR)
+                local msg = "open failed: " .. (err.message or tostring(err))
+                if o.notice_to_cb then o.notice_to_cb(msg, vim.log.levels.ERROR) else self.notify(msg, vim.log.levels.ERROR) end
                 if o.on_done then o.on_done(err) end
             end
             return
         end
         local verb = background and "Opened in background" or "Opened"
         if o.created then verb = background and "Created and opened in background" or "Created and opened" end
-        self.notify(string.format("%s %s (%s)", verb, item.path or item.workspace_id, res and res.focus and res.focus.status or "ready"))
+        local msg = string.format("%s %s (%s)", verb, item.path or item.workspace_id, res and res.focus and res.focus.status or "ready")
+        if o.notice_to_cb then o.notice_to_cb(msg, vim.log.levels.INFO) else self.notify(msg, vim.log.levels.INFO) end
         if not background or o.close_on_background then
             self:close()
         end
@@ -697,14 +737,17 @@ end
 function Session:run_item_op(op, item, o)
     o = o or {}
     local label = (item and (item.path or item.workspace_id)) or ""
+    local function tell(msg, level)
+        if o.notice_to_cb then o.notice_to_cb(msg, level) else self.notify(msg, level) end
+    end
     if op == "pin" then
         local verb = item.pinned and "unpin" or "pin"
         client.request({ verb, item.workspace_id }, function(err)
             if err then
-                self.notify(verb .. " failed: " .. (err.message or tostring(err)), vim.log.levels.ERROR)
+                tell(verb .. " failed: " .. (err.message or tostring(err)), vim.log.levels.ERROR)
             else
                 item.pinned = not item.pinned
-                self.notify((item.pinned and "Pinned " or "Unpinned ") .. label, vim.log.levels.INFO)
+                tell((item.pinned and "Pinned " or "Unpinned ") .. label, vim.log.levels.INFO)
             end
             if o.on_done then o.on_done(err) end
         end, {})
