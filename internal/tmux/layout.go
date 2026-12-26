@@ -105,7 +105,7 @@ func (c *Client) runLayoutCmd(ctx context.Context, args ...string) (string, erro
 // ApplyLayout builds windows/panes for res in sessionID and repairs only missing or dead
 // panes, leaving running panes (and their processes) untouched.
 func ApplyLayout(ctx context.Context, c *Client, sessionID string, res *template.Resolved, basePaneID string) (map[string]string, error) {
-	if _, err := c.runLayoutCmd(ctx, "set-option", "-t", sessionID, "remain-on-exit", "on"); err != nil {
+	if _, err := c.runLayoutCmd(ctx, "set-option", "-t", sessionID, "remain-on-exit", "failed"); err != nil {
 		return nil, err
 	}
 	for k, v := range res.Env {
@@ -204,6 +204,7 @@ func ApplyLayout(ctx context.Context, c *Client, sessionID string, res *template
 			winByName[winName] = winID
 		}
 
+		_ = c.SetWindowOpt(ctx, winID, "remain-on-exit", "failed")
 		for pi, p := range grp.panes {
 			if pi == 0 && createdFirstTogether {
 				continue
@@ -250,6 +251,17 @@ func ApplyLayout(ctx context.Context, c *Client, sessionID string, res *template
 					roleWindow[p.Role] = winID
 					continue
 				}
+				if len(panesInWin) > 0 {
+					paneID, serr := splitRolePane(ctx, c, p, panesInWin[0].ID, true, res.Env)
+					if serr != nil {
+						return resultPanes, serr
+					}
+					if err := c.finishNewPane(ctx, p, paneID, winID, resultPanes, roleWindow, rolePaneID); err != nil {
+						return resultPanes, err
+					}
+					byRole[p.Role] = PaneInfo{ID: paneID, WindowID: winID, Role: p.Role}
+					continue
+				}
 			}
 
 			targetPaneID := rolePaneID[p.SplitTarget]
@@ -259,31 +271,9 @@ func ApplyLayout(ctx context.Context, c *Client, sessionID string, res *template
 			if targetPaneID == "" {
 				return resultPanes, fmt.Errorf("split target role %q for %q has no pane ID yet", p.SplitTarget, p.Role)
 			}
-			args := []string{"split-window", "-d", "-P", "-F", "#{pane_id}", "-t", targetPaneID}
-			switch p.Direction {
-			case "right":
-				args = append(args, "-h")
-			case "left":
-				args = append(args, "-h", "-b")
-			case "down":
-				args = append(args, "-v")
-			case "up":
-				args = append(args, "-v", "-b")
-			}
-			if p.Size > 0 {
-				args = append(args, "-p", fmt.Sprintf("%d", p.Size))
-			}
-			args = append(args, c.sessionEnvFlags()...)
-			args = appendEnvFlags(args, res.Env)
-			args = append(args, "-c", p.CWD)
-			args = appendCommandTail(args, paneCommandForClient(p, c))
-			out, err := c.runLayoutCmd(ctx, args...)
-			if err != nil {
-				return resultPanes, fmt.Errorf("split role %s: %w", p.Role, err)
-			}
-			paneID := strings.TrimSpace(strings.Split(out, "\n")[0])
-			if paneID == "" {
-				return resultPanes, fmt.Errorf("split role %s returned empty pane ID", p.Role)
+			paneID, serr := splitRolePane(ctx, c, p, targetPaneID, false, res.Env)
+			if serr != nil {
+				return resultPanes, serr
 			}
 			if err := c.finishNewPane(ctx, p, paneID, winID, resultPanes, roleWindow, rolePaneID); err != nil {
 				return resultPanes, err
@@ -316,7 +306,7 @@ func ApplyLayout(ctx context.Context, c *Client, sessionID string, res *template
 // Unlike ApplyLayout it never reads or mutates sibling windows or session options/env,
 // making it safe for window-mode environments inside shared multi-project sessions.
 func ApplyWindowLayout(ctx context.Context, c *Client, windowID string, res *template.Resolved, basePaneID string) (map[string]string, error) {
-	if err := c.SetWindowOpt(ctx, windowID, "remain-on-exit", "on"); err != nil {
+	if err := c.SetWindowOpt(ctx, windowID, "remain-on-exit", "failed"); err != nil {
 		return nil, err
 	}
 	existingPanes, err := ListPanesInWindow(ctx, c, windowID)
@@ -398,9 +388,6 @@ func ApplyWindowLayout(ctx context.Context, c *Client, windowID string, res *tem
 					}
 				}
 			}
-			if baseID == "" && len(panesInWin) > 0 {
-				baseID = panesInWin[0].ID
-			}
 			if baseID != "" {
 				if err := respawnWinPane(p, baseID); err != nil {
 					return resultPanes, err
@@ -409,37 +396,30 @@ func ApplyWindowLayout(ctx context.Context, c *Client, windowID string, res *tem
 				rolePaneID[p.Role] = baseID
 				continue
 			}
+			if len(panesInWin) > 0 {
+				paneID, serr := splitRolePane(ctx, c, p, panesInWin[0].ID, true, res.Env)
+				if serr != nil {
+					return resultPanes, serr
+				}
+				if err := c.SetPaneRole(ctx, paneID, p.Role); err != nil {
+					return resultPanes, err
+				}
+				if p.Provider != "" {
+					_, _ = c.runLayoutCmd(ctx, "set-option", "-p", "-t", paneID, "@muxgrove_provider", p.Provider)
+				}
+				resultPanes[p.Role] = paneID
+				rolePaneID[p.Role] = paneID
+				continue
+			}
 		}
 
 		targetPaneID := rolePaneID[p.SplitTarget]
 		if targetPaneID == "" || !c.TargetExists(ctx, "pane", targetPaneID) {
 			return resultPanes, fmt.Errorf("split target role %q for %q has no live pane", p.SplitTarget, p.Role)
 		}
-		args := []string{"split-window", "-d", "-P", "-F", "#{pane_id}", "-t", targetPaneID}
-		switch p.Direction {
-		case "right":
-			args = append(args, "-h")
-		case "left":
-			args = append(args, "-h", "-b")
-		case "down":
-			args = append(args, "-v")
-		case "up":
-			args = append(args, "-v", "-b")
-		}
-		if p.Size > 0 {
-			args = append(args, "-p", fmt.Sprintf("%d", p.Size))
-		}
-		args = append(args, c.sessionEnvFlags()...)
-		args = appendEnvFlags(args, res.Env)
-		args = append(args, "-c", p.CWD)
-		args = appendCommandTail(args, paneCommandForClient(p, c))
-		out, err := c.runLayoutCmd(ctx, args...)
-		if err != nil {
-			return resultPanes, fmt.Errorf("split role %s: %w", p.Role, err)
-		}
-		paneID := strings.TrimSpace(strings.Split(out, "\n")[0])
-		if paneID == "" {
-			return resultPanes, fmt.Errorf("split role %s returned empty pane ID", p.Role)
+		paneID, serr := splitRolePane(ctx, c, p, targetPaneID, false, res.Env)
+		if serr != nil {
+			return resultPanes, serr
 		}
 		if err := c.SetPaneRole(ctx, paneID, p.Role); err != nil {
 			return resultPanes, err
@@ -535,4 +515,47 @@ func PaneExecutableMissing(cmdName string) bool {
 func filepathExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+func splitRolePane(ctx context.Context, c *Client, p template.ResolvedPane, targetPaneID string, before bool, env map[string]string) (string, error) {
+	args := []string{"split-window", "-d", "-P", "-F", "#{pane_id}", "-t", targetPaneID}
+	switch p.Direction {
+	case "right":
+		args = append(args, "-h")
+	case "left":
+		args = append(args, "-h", "-b")
+	case "down":
+		args = append(args, "-v")
+	case "up":
+		args = append(args, "-v", "-b")
+	default:
+		args = append(args, "-h")
+	}
+	if before {
+		hasBefore := false
+		for _, a := range args {
+			if a == "-b" {
+				hasBefore = true
+			}
+		}
+		if !hasBefore {
+			args = append(args, "-b")
+		}
+	}
+	if p.Size > 0 {
+		args = append(args, "-p", fmt.Sprintf("%d", p.Size))
+	}
+	args = append(args, c.sessionEnvFlags()...)
+	args = appendEnvFlags(args, env)
+	args = append(args, "-c", p.CWD)
+	args = appendCommandTail(args, paneCommandForClient(p, c))
+	out, err := c.runLayoutCmd(ctx, args...)
+	if err != nil {
+		return "", fmt.Errorf("split role %s: %w", p.Role, err)
+	}
+	paneID := strings.TrimSpace(strings.Split(out, "\n")[0])
+	if paneID == "" {
+		return "", fmt.Errorf("split role %s returned empty pane ID", p.Role)
+	}
+	return paneID, nil
 }

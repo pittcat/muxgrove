@@ -254,7 +254,11 @@ func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *
 			res.Generation = winEnv.Generation
 			res.Panes = winEnv.Panes
 			res.Template = tmplRes.Name
+			_ = tc.SetWindowOpt(ctx, winEnv.WindowID, "remain-on-exit", "failed")
 			res.Phase = "window_reused"
+			if lerr := runProvisionAndWindowLayout(ctx, cctx, tc, st, ws, tmplRes, winEnv.WindowID, "", res); lerr != nil {
+				return res, lerr
+			}
 		} else if pt != nil {
 			res.Reused = true
 			res.External = true
