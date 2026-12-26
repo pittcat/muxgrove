@@ -36,18 +36,29 @@ func (s *Store) RecordVisit(ctx context.Context, v *Visit) error {
 	return err
 }
 
-func (s *Store) LatestVisit(ctx context.Context, socket, clientID string) (*Visit, error) {
-	v := &Visit{}
-	err := s.db.QueryRowContext(ctx, `
+// RecentVisits returns up to limit most recent non-trivial visits for (socket, clientID), newest first.
+func (s *Store) RecentVisits(ctx context.Context, socket, clientID string, limit int) ([]Visit, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := s.db.QueryContext(ctx, `
         SELECT id, socket, client_id, seq, workspace_id, to_session_id, to_window_id, to_pane_id, from_session_id, from_window_id, from_pane_id, visited_at
         FROM visits WHERE socket = ? AND client_id = ?
         AND (from_session_id != to_session_id OR from_pane_id != to_pane_id)
-        ORDER BY seq DESC LIMIT 1`, socket, clientID).Scan(
-		&v.ID, &v.Socket, &v.ClientID, &v.Seq, &v.WorkspaceID, &v.ToSessionID, &v.ToWindowID, &v.ToPaneID, &v.FromSession, &v.FromWindow, &v.FromPane, &v.VisitedAt)
+        ORDER BY seq DESC LIMIT ?`, socket, clientID, limit)
 	if err != nil {
 		return nil, err
 	}
-	return v, nil
+	defer rows.Close()
+	out := []Visit{}
+	for rows.Next() {
+		var v Visit
+		if err := rows.Scan(&v.ID, &v.Socket, &v.ClientID, &v.Seq, &v.WorkspaceID, &v.ToSessionID, &v.ToWindowID, &v.ToPaneID, &v.FromSession, &v.FromWindow, &v.FromPane, &v.VisitedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }
 
 type Binding struct {

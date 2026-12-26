@@ -120,7 +120,7 @@ No keymaps are created by default; no tmux or git commands run on plugin load.
                         + project/user custom TOML templates), optional task
                         prompt. Creates with `--no-open` then opens foreground by
                         default (uses same flow as picker's "+ New worktree...").
-:MuxGroveLast           Return requesting client to previous location.
+:MuxGroveLast           Return to previous location (toggles last two locations; warns when none).
 :MuxGroveActions        Pick a workspace then choose open/open background/pin/
                         diff/stop/remove via the configured picker adapter.
 :MuxGroveWaiting        Pick from agents waiting for input and focus that pane.

@@ -420,9 +420,13 @@ func performFocus(ctx context.Context, cctx *cli.Context, tc *tmux.Client, st *s
 	}
 	// Update history only after a successful switch that changed position.
 	if fromSess != sessionID || fromPane != target {
+		toWin := ""
+		if out, werr := tc.RunChecked(ctx, "display-message", "-p", "-t", target, "#{window_id}"); werr == nil {
+			toWin = strings.TrimSpace(out)
+		}
 		_ = st.RecordVisit(ctx, &store.Visit{
 			Socket: cctx.Socket, ClientID: client, WorkspaceID: workspaceID,
-			ToSessionID: sessionID, ToPaneID: paneID,
+			ToSessionID: sessionID, ToWindowID: toWin, ToPaneID: paneID,
 			FromSession: fromSess, FromWindow: fromWin, FromPane: fromPane,
 		})
 	}
@@ -520,37 +524,64 @@ func handleLast(ctx context.Context, inv *Invocation) (any, []string, error) {
 	}
 	defer st.Close()
 
-	v, err := st.LatestVisit(ctx, inv.Ctx.Socket, client)
-	if err == nil {
-		// Fallback order: pane -> window -> session.
-		if tc.TargetExists(ctx, "pane", v.FromPane) {
-			if err := tc.SwitchClient(ctx, client, v.FromPane); err == nil {
-				st.TouchWorkspaceOpened(ctx, v.WorkspaceID)
-				return map[string]any{"client": client, "switched": true, "target": v.FromPane, "kind": "pane", "from_win": v.FromWindow, "from_pane": v.FromPane}, nil, nil
-			}
-		}
-		if tc.TargetExists(ctx, "window", v.FromWindow) {
-			if err := tc.SwitchClient(ctx, client, v.FromWindow); err == nil {
-				return map[string]any{"client": client, "switched": true, "target": v.FromWindow, "kind": "window", "from_win": v.FromWindow, "from_pane": v.FromPane}, nil, nil
-			}
-		}
-		if tc.TargetExists(ctx, "session", v.FromSession) {
-			if err := tc.SwitchClient(ctx, client, v.FromSession); err == nil {
-				return map[string]any{"client": client, "switched": true, "target": v.FromSession, "kind": "session", "from_win": v.FromWindow, "from_pane": v.FromPane}, nil, nil
-			}
-		}
+	visits, err := st.RecentVisits(ctx, inv.Ctx.Socket, client, 20)
+	if err != nil {
+		return nil, nil, err
 	}
+	curSess, curWin, curPane, _ := tc.ClientLocation(ctx, client)
 	_ = background
-	// Fallback to tmux's own last session.
-	if err := runSwitchLast(ctx, tc, client); err != nil {
-		return nil, nil, cli.NewError(cli.CodeNotFound, "no previous location to return to: "+err.Error(), cli.ExitInvalid)
+
+	isExactPosMatch := func(kind, id string) bool {
+		return (kind == "pane" && id != "" && id == curPane) || (kind == "window" && id != "" && id == curWin)
 	}
-	return map[string]any{"client": client, "switched": true, "kind": "last_session"}, nil, nil
+
+	// Walk recent visits newest-first. Prefer From (origin) unless client is already
+	// at From's exact pane/window, in which case use To -- yielding A<->B toggling.
+	// Each endpoint expands live targets in pane -> window -> session order.
+	for _, v := range visits {
+		fromLv := liveVisitLevels(ctx, tc, "from", v.FromSession, v.FromWindow, v.FromPane)
+		toLv := liveVisitLevels(ctx, tc, "to", v.ToSessionID, v.ToWindowID, v.ToPaneID)
+		var cands []visitLevelTarget
+		if len(fromLv) > 0 && isExactPosMatch(fromLv[0].kind, fromLv[0].id) {
+			cands = append(append([]visitLevelTarget{}, toLv...), fromLv...)
+		} else {
+			cands = append(append([]visitLevelTarget{}, fromLv...), toLv...)
+		}
+		for _, c := range cands {
+			if c.id == "" || isExactPosMatch(c.kind, c.id) {
+				continue
+			}
+			if c.src == "to" && c.kind == "session" && c.id == curSess {
+				continue
+			}
+			if tc.SwitchClient(ctx, client, c.id) == nil {
+				if v.WorkspaceID != "" {
+					st.TouchWorkspaceOpened(ctx, v.WorkspaceID)
+				}
+				return map[string]any{
+					"client": client, "switched": true, "target": c.id, "kind": c.kind,
+					"from_win": curWin, "from_pane": curPane,
+				}, nil, nil
+			}
+		}
+	}
+	return nil, nil, cli.NewError(cli.CodeNotFound, "no previous location to return to (client is already at last known location or history is empty)", cli.ExitInvalid)
 }
 
-func runSwitchLast(ctx context.Context, tc *tmux.Client, client string) error {
-	_, err := tc.RunChecked(ctx, "switch-client", "-c", client, "-l")
-	return err
+type visitLevelTarget struct {
+	kind string
+	id   string
+	src  string
+}
+
+func liveVisitLevels(ctx context.Context, tc *tmux.Client, src, sess, win, pane string) []visitLevelTarget {
+	var out []visitLevelTarget
+	for _, lv := range [][2]string{{"pane", pane}, {"window", win}, {"session", sess}} {
+		if lv[1] != "" && tc.TargetExists(ctx, lv[0], lv[1]) {
+			out = append(out, visitLevelTarget{kind: lv[0], id: lv[1], src: src})
+		}
+	}
+	return out
 }
 
 func handleFocus(ctx context.Context, inv *Invocation) (any, []string, error) {
