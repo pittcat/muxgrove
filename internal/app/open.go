@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"muxgrove/internal/agent"
 	"muxgrove/internal/cli"
 	"muxgrove/internal/git"
 	"muxgrove/internal/store"
@@ -26,20 +27,21 @@ type FocusResult struct {
 }
 
 type OpenResult struct {
-	WorkspaceID   string            `json:"workspace_id"`
-	ProjectID     string            `json:"project_id"`
-	Path          string            `json:"path"`
-	SessionID     string            `json:"session_id"`
-	SessionName   string            `json:"session_name"`
-	Template      string            `json:"template,omitempty"`
-	Panes         map[string]string `json:"panes"`
-	Reused        bool              `json:"reused"`
-	Created       bool              `json:"created"`
-	Phase         string            `json:"phase"`
-	Generation    string            `json:"generation"`
-	Socket        string            `json:"socket"`
-	Focus         FocusResult       `json:"focus"`
-	AttachCommand []string          `json:"attach_command,omitempty"`
+	WorkspaceID   string                `json:"workspace_id"`
+	ProjectID     string                `json:"project_id"`
+	Path          string                `json:"path"`
+	SessionID     string                `json:"session_id"`
+	SessionName   string                `json:"session_name"`
+	Template      string                `json:"template,omitempty"`
+	TaskDelivery  *agent.DeliveryResult `json:"task_delivery,omitempty"`
+	Panes         map[string]string     `json:"panes"`
+	Reused        bool                  `json:"reused"`
+	Created       bool                  `json:"created"`
+	Phase         string                `json:"phase"`
+	Generation    string                `json:"generation"`
+	Socket        string                `json:"socket"`
+	Focus         FocusResult           `json:"focus"`
+	AttachCommand []string              `json:"attach_command,omitempty"`
 }
 
 // sanitizeSessionName builds a readable session name; tmux session IDs are used for targeting.
@@ -110,7 +112,7 @@ func VerifyBinding(ctx context.Context, tc *tmux.Client, b *store.Binding, ws *s
 	return false, false, "session no longer exists on socket"
 }
 
-func (s *Service) OpenWorkspace(ctx context.Context, cctx *cli.Context, wsID string, templateOverride string, background bool, explicitClient bool) (*OpenResult, error) {
+func (s *Service) OpenWorkspace(ctx context.Context, cctx *cli.Context, wsID string, templateOverride string, background bool, explicitClient bool, task *agent.TaskRequest) (*OpenResult, error) {
 	st, err := s.OpenStore(cctx)
 	if err != nil {
 		return nil, err
@@ -121,13 +123,13 @@ func (s *Service) OpenWorkspace(ctx context.Context, cctx *cli.Context, wsID str
 	if err != nil {
 		return nil, err
 	}
-	return s.OpenWorkspaceByID(ctx, cctx, st, g, ws, templateOverride, background, explicitClient)
+	return s.OpenWorkspaceByID(ctx, cctx, st, g, ws, templateOverride, background, explicitClient, task)
 }
 
 // OpenWorkspaceByID performs template/trust preflight, binding verification,
 // creation or reuse, template provisioning and layout repair, and focus switching.
 
-func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *store.Store, g *git.Git, ws *store.Workspace, templateOverride string, background bool, explicitClient bool) (*OpenResult, error) {
+func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *store.Store, g *git.Git, ws *store.Workspace, templateOverride string, background bool, explicitClient bool, task *agent.TaskRequest) (*OpenResult, error) {
 	if ws.Bare {
 		return nil, cli.NewError(cli.CodeInvalidInput, "bare repository has no worktree directory to open", cli.ExitInvalid)
 	}
@@ -210,8 +212,13 @@ func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *
 					}
 				}
 			}
-			if lerr := s.runProvisionAndLayout(ctx, cctx, tc, st, ws, tmplRes, binding.SessionID, "", res, false); lerr != nil {
+			lerr := s.runProvisionAndLayout(ctx, cctx, tc, st, ws, tmplRes, binding.SessionID, "", res, false)
+			terr := s.deliverInitialTaskIfAny(ctx, cctx, st, ws, task, res)
+			if lerr != nil {
 				return res, lerr
+			}
+			if terr != nil {
+				return res, terr
 			}
 			res.Phase = "reused"
 		}
@@ -269,8 +276,13 @@ func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *
 				return res, err
 			}
 			basePane := panes["shell"]
-			if lerr := s.runProvisionAndLayout(ctx, cctx, tc, st, ws, tmplRes, sess.ID, basePane, res, true); lerr != nil {
+			lerr := s.runProvisionAndLayout(ctx, cctx, tc, st, ws, tmplRes, sess.ID, basePane, res, true)
+			terr := s.deliverInitialTaskIfAny(ctx, cctx, st, ws, task, res)
+			if lerr != nil {
 				return res, lerr
+			}
+			if terr != nil {
+				return res, terr
 			}
 		}
 	}
@@ -281,6 +293,11 @@ func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *
 	}
 	if focusPane == "" {
 		focusPane = pickFirstPane(res.Panes, "editor", "shell")
+	}
+	if task != nil && task.Task != "" && res.TaskDelivery == nil {
+		if terr := s.deliverInitialTaskIfAny(ctx, cctx, st, ws, task, res); terr != nil {
+			return res, terr
+		}
 	}
 	res.Focus = performFocus(ctx, cctx, tc, st, res.SessionID, focusPane, background, explicitClient)
 	st.TouchWorkspaceOpened(ctx, ws.WorkspaceID)
@@ -383,9 +400,23 @@ func registerOpenHandlers(m map[string]HandlerFunc) {
 }
 
 func handleOpen(ctx context.Context, inv *Invocation) (any, []string, error) {
-	var wsRef string
+	var wsRef, taskText, taskRole string
 	background := false
 	explicitClient := inv.Ctx.Client != ""
+	for i := 0; i < len(inv.Args); i++ {
+		switch inv.Args[i] {
+		case "--task":
+			if i+1 < len(inv.Args) {
+				i++
+				taskText = inv.Args[i]
+			}
+		case "--task-role", "--role":
+			if i+1 < len(inv.Args) {
+				i++
+				taskRole = inv.Args[i]
+			}
+		}
+	}
 	for i := 0; i < len(inv.Args); i++ {
 		switch inv.Args[i] {
 		case "--background", "-b":
@@ -402,18 +433,23 @@ func handleOpen(ctx context.Context, inv *Invocation) (any, []string, error) {
 				inv.Ctx.Template = inv.Args[i]
 			}
 		case "--workspace":
-			// value handled on next iteration if provided
 			if i+1 < len(inv.Args) {
 				i++
 				wsRef = inv.Args[i]
 			}
+		case "--task", "--task-role", "--role":
+			i++ // value already parsed
 		default:
 			if wsRef == "" {
 				wsRef = inv.Args[i]
 			}
 		}
 	}
-	res, err := inv.Service.OpenWorkspace(ctx, inv.Ctx, wsRef, inv.Ctx.Template, background, explicitClient)
+	var taskReq *agent.TaskRequest
+	if taskText != "" {
+		taskReq = &agent.TaskRequest{Task: taskText, Role: taskRole, Provider: inv.Ctx.Provider}
+	}
+	res, err := inv.Service.OpenWorkspace(ctx, inv.Ctx, wsRef, inv.Ctx.Template, background, explicitClient, taskReq)
 	if err != nil {
 		var ae *cli.AppError
 		if errors.As(err, &ae) && ae.Result != nil {
@@ -596,4 +632,24 @@ func enrichListRunning(ctx context.Context, cctx *cli.Context, st *store.Store, 
 			ws.State = "running"
 		}
 	}
+}
+
+func (s *Service) deliverInitialTaskIfAny(ctx context.Context, cctx *cli.Context, st *store.Store, ws *store.Workspace, task *agent.TaskRequest, res *OpenResult) error {
+	if task == nil || task.Task == "" || res.TaskDelivery != nil {
+		return nil
+	}
+	req := *task
+	req.WorkspaceID = ws.WorkspaceID
+	res.TaskDelivery = nil
+	dr, err := agent.DeliverTask(ctx, st, cctx, req)
+	res.TaskDelivery = dr
+	if err != nil {
+		var ae *cli.AppError
+		if errors.As(err, &ae) {
+			ae.Result = res
+			return ae
+		}
+		return &cli.AppError{Code: cli.CodePartial, Exit: cli.ExitPartial, Partial: true, Phase: "task_dispatch", Message: err.Error(), Result: res, Cause: err}
+	}
+	return nil
 }

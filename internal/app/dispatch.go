@@ -231,6 +231,7 @@ func DefaultHandlers() map[string]HandlerFunc {
 	registerCreateHandlers(m)
 	registerTemplateHandlers(m)
 	registerLifecycleHandlers(m)
+	registerAgentHandlers(m)
 	return m
 }
 

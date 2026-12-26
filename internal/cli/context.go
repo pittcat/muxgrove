@@ -173,3 +173,7 @@ func dedupEnv(env []string) []string {
 	}
 	return out
 }
+
+func (c *Context) EnvValue(key string) string {
+	return envValue(c.Env, key)
+}

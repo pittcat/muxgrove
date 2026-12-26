@@ -327,7 +327,9 @@ func (c *Client) finishNewPane(ctx context.Context, p template.ResolvedPane, pan
 	if err := c.SetPaneRole(ctx, paneID, p.Role); err != nil {
 		return err
 	}
-	// Also set pane cwd option marker for debugging.
+	if p.Provider != "" {
+		_, _ = c.runLayoutCmd(ctx, "set-option", "-p", "-t", paneID, "@muxgrove_provider", p.Provider)
+	}
 	resultPanes[p.Role] = paneID
 	roleWindow[p.Role] = winID
 	rolePaneID[p.Role] = paneID
@@ -345,7 +347,9 @@ func (c *Client) respawnAndTag(ctx context.Context, p template.ResolvedPane, pan
 	if err := c.SetPaneRole(ctx, paneID, p.Role); err != nil {
 		return err
 	}
-	// Update window association in case respawn target window differs.
+	if p.Provider != "" {
+		_, _ = c.runLayoutCmd(ctx, "set-option", "-p", "-t", paneID, "@muxgrove_provider", p.Provider)
+	}
 	_, _ = c.runLayoutCmd(ctx, "set-option", "-t", winID, "@muxgrove_win", p.Window)
 	return nil
 }

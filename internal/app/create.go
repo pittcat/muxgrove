@@ -13,22 +13,24 @@ import (
 
 	"github.com/google/uuid"
 
+	"muxgrove/internal/agent"
 	"muxgrove/internal/cli"
 	"muxgrove/internal/git"
 	"muxgrove/internal/store"
 )
 
 type CreateResult struct {
-	OperationID     string      `json:"operation_id"`
-	Phase           string      `json:"phase"`
-	CompletedPhases []string    `json:"completed_phases"`
-	WorkspaceID     string      `json:"workspace_id,omitempty"`
-	Path            string      `json:"path,omitempty"`
-	Branch          string      `json:"branch"`
-	CreatedBranch   bool        `json:"created_branch"`
-	WorktreeReused  bool        `json:"worktree_reused"`
-	ResidualPath    string      `json:"residual_path,omitempty"`
-	Open            *OpenResult `json:"open,omitempty"`
+	OperationID     string                `json:"operation_id"`
+	Phase           string                `json:"phase"`
+	CompletedPhases []string              `json:"completed_phases"`
+	WorkspaceID     string                `json:"workspace_id,omitempty"`
+	Path            string                `json:"path,omitempty"`
+	Branch          string                `json:"branch"`
+	CreatedBranch   bool                  `json:"created_branch"`
+	WorktreeReused  bool                  `json:"worktree_reused"`
+	ResidualPath    string                `json:"residual_path,omitempty"`
+	Open            *OpenResult           `json:"open,omitempty"`
+	TaskDelivery    *agent.DeliveryResult `json:"task_delivery,omitempty"`
 }
 
 type createOptions struct {
@@ -270,8 +272,15 @@ func (s *Service) CreateAndOpen(ctx context.Context, cctx *cli.Context, opts cre
 		if opts.NoOpen {
 			return res, nil
 		}
-		openRes, oerr := s.OpenWorkspaceByID(ctx, cctx, st, g, ws, opts.Template, opts.Background, false)
+		var taskReq *agent.TaskRequest
+		if opts.Task != "" {
+			taskReq = &agent.TaskRequest{Task: opts.Task, Role: opts.TaskRole, Provider: cctx.Provider}
+		}
+		openRes, oerr := s.OpenWorkspaceByID(ctx, cctx, st, g, ws, opts.Template, opts.Background, false, taskReq)
 		res.Open = openRes
+		if openRes != nil {
+			res.TaskDelivery = openRes.TaskDelivery
+		}
 		if openRes != nil {
 			res.Phase = openRes.Phase
 		}
@@ -392,8 +401,15 @@ func (s *Service) CreateAndOpen(ctx context.Context, cctx *cli.Context, opts cre
 		return res, nil
 	}
 
-	openRes, oerr := s.OpenWorkspaceByID(ctx, cctx, st, g, ws, opts.Template, opts.Background, false)
+	var taskReq *agent.TaskRequest
+	if opts.Task != "" {
+		taskReq = &agent.TaskRequest{Task: opts.Task, Role: opts.TaskRole, Provider: cctx.Provider}
+	}
+	openRes, oerr := s.OpenWorkspaceByID(ctx, cctx, st, g, ws, opts.Template, opts.Background, false, taskReq)
 	res.Open = openRes
+	if openRes != nil {
+		res.TaskDelivery = openRes.TaskDelivery
+	}
 	if openRes != nil {
 		res.Phase = openRes.Phase
 	}
