@@ -98,9 +98,15 @@ func (s *Store) migrate(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `ALTER TABLE workspaces ADD COLUMN provisioned INTEGER NOT NULL DEFAULT 0`); err != nil {
-		if !strings.Contains(err.Error(), "duplicate column name") {
-			return err
+	for _, alter := range []string{
+		`ALTER TABLE workspaces ADD COLUMN provisioned INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE conversations ADD COLUMN last_dedup TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE conversations ADD COLUMN last_event TEXT NOT NULL DEFAULT ''`,
+	} {
+		if _, err := tx.ExecContext(ctx, alter); err != nil {
+			if !strings.Contains(err.Error(), "duplicate column name") {
+				return err
+			}
 		}
 	}
 	return tx.Commit()

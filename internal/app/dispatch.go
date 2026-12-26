@@ -210,6 +210,8 @@ func ExecuteWithHandlers(ctx context.Context, argv []string, stdin io.Reader, st
 			fmt.Fprintln(stderr, "failed to write JSON:", err)
 			return cli.ExitInternal
 		}
+	} else if command == "hook" || (command == "agent" && len(inv.Args) > 0 && inv.Args[0] == "hook") {
+		fmt.Fprintln(stdout, "{}")
 	} else {
 		cli.WriteHuman(stdout, env)
 	}
@@ -232,6 +234,7 @@ func DefaultHandlers() map[string]HandlerFunc {
 	registerTemplateHandlers(m)
 	registerLifecycleHandlers(m)
 	registerAgentHandlers(m)
+	registerEventHandlers(m)
 	return m
 }
 

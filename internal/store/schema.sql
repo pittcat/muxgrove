@@ -74,6 +74,8 @@ CREATE TABLE IF NOT EXISTS conversations (
     generation TEXT NOT NULL DEFAULT '',
     pane_id TEXT NOT NULL DEFAULT '',
     event_seq INTEGER NOT NULL DEFAULT 0,
+    last_dedup TEXT NOT NULL DEFAULT '',
+    last_event TEXT NOT NULL DEFAULT '',
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (workspace_id, socket, provider, role)
 );

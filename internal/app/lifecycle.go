@@ -30,20 +30,20 @@ type EnvImpact struct {
 }
 
 type PreflightResult struct {
-	Kind                string            `json:"kind"` // stop or remove
-	WorkspaceID         string            `json:"workspace_id"`
-	ProjectID           string            `json:"project_id"`
-	Path                string            `json:"path"`
-	Branch              string            `json:"branch"`
-	IsMain              bool              `json:"is_main"`
-	Locked              bool              `json:"locked"`
-	Blocked             bool              `json:"blocked"`
-	Reasons             []string          `json:"reasons"`
-	Status              git.WorktreeStatus `json:"git_status"`
-	Environments        []EnvImpact       `json:"environments"`
-	TargetEnvironment   *EnvImpact        `json:"target_environment,omitempty"` // on current socket for stop
-	ConfirmToken        string            `json:"confirm_token,omitempty"`
-	TokenExpiresAt      int64             `json:"token_expires_at,omitempty"`
+	Kind              string             `json:"kind"` // stop or remove
+	WorkspaceID       string             `json:"workspace_id"`
+	ProjectID         string             `json:"project_id"`
+	Path              string             `json:"path"`
+	Branch            string             `json:"branch"`
+	IsMain            bool               `json:"is_main"`
+	Locked            bool               `json:"locked"`
+	Blocked           bool               `json:"blocked"`
+	Reasons           []string           `json:"reasons"`
+	Status            git.WorktreeStatus `json:"git_status"`
+	Environments      []EnvImpact        `json:"environments"`
+	TargetEnvironment *EnvImpact         `json:"target_environment,omitempty"` // on current socket for stop
+	ConfirmToken      string             `json:"confirm_token,omitempty"`
+	TokenExpiresAt    int64              `json:"token_expires_at,omitempty"`
 }
 
 type confirmRecord struct {

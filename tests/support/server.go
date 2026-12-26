@@ -237,6 +237,7 @@ type CLIOptions struct {
 	WorkDir    string
 	ExtraEnv   []string
 	SkipSocket bool
+	Stdin string
 }
 
 func (e *Env) RunCLI(t *testing.T, args []string, opts CLIOptions) (cli.Envelope, int, string) {
@@ -259,6 +260,9 @@ func (e *Env) RunCLI(t *testing.T, args []string, opts CLIOptions) (cli.Envelope
 		full = append([]string{"--cwd", opts.WorkDir}, full...)
 	}
 	cmd := exec.Command(bin, full...)
+	if opts.Stdin != "" {
+		cmd.Stdin = strings.NewReader(opts.Stdin)
+	}
 	cmd.Dir = opts.WorkDir
 	if cmd.Dir == "" {
 		cmd.Dir = e.Root
