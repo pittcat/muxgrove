@@ -255,7 +255,7 @@ func handleList(ctx context.Context, inv *Invocation) (any, []string, error) {
 			waitingOnly = true
 		}
 	}
-	_ = waitingOnly // enriched by agent waiting status in U8.
+
 
 	st, err := inv.Service.OpenStore(inv.Ctx)
 	if err != nil {
@@ -323,6 +323,26 @@ func handleList(ctx context.Context, inv *Invocation) (any, []string, error) {
 		}
 	}
 	enrichListRunning(ctx, inv.Ctx, st, res.Workspaces)
+	if waitingOnly {
+		wres, werr := handleAgentStatusLike(ctx, inv, true)
+		waitingSet := map[string]bool{}
+		if werr == nil {
+			if m, ok := wres.(map[string]any); ok {
+				if arr, ok := m["items"].([]AgentStatusItem); ok {
+					for _, it := range arr {
+						waitingSet[it.WorkspaceID] = true
+					}
+				}
+			}
+		}
+		filtered := make([]WorkspaceItem, 0, len(res.Workspaces))
+		for _, w := range res.Workspaces {
+			if waitingSet[w.WorkspaceID] {
+				filtered = append(filtered, w)
+			}
+		}
+		res.Workspaces = filtered
+	}
 	return res, warnings, nil
 }
 
