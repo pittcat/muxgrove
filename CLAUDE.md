@@ -41,7 +41,7 @@ Makefile                    build / install / test / test-lua / lint 包装脚�
 完成 CLI 工具（Go 代码、CLI 参数/协议、安装脚本及配套 Lua 插件）修改后，在全部代码、文档、测试最终完成并通过之后，**必须**执行 `build` + `install` 并替换本机当前使用的版本：
 
 1. `make build` 与 `make install`（默认前缀 `~/.local`，安装 `~/.local/bin/muxgrove` 和 shell 补全）。
-2. 提交推送远端后，将 Neovim 插件实际加载的 lazy 安装目录（如 `~/.local/share/nvim/lazy/muxgrove`）更新到最新提交，并在该目录执行 `./scripts/install.sh --local`（或 `make build`）重新编译插件根目录下的 `./muxgrove`（Lua 客户端默认优先使用插件根目录自带二进制）。
+2. 先确认 Neovim 插件实际加载路径（Space-Vim `core/lua/spacevim_plugins.lua`）：若为本地 `dir` 指向仓库，则根目录 `./muxgrove` 已由第 1 步更新；若为 lazy 安装目录（`~/.local/share/nvim/lazy/muxgrove`），则在提交推送远端后将该目录 checkout 更新到最新提交，并执行 `./scripts/install.sh --local`（或 `make build`）重新编译根目录 `./muxgrove`（Lua 客户端默认优先使用插件根目录自带二进制）。
 3. 核对 `~/.local/bin/muxgrove --version`、插件目录内 `./muxgrove --version` 均已更新到最新版本。未完成本机实际加载路径的更新视为交付未完成（详见 `AGENTS.md`）。
 
 ## 常用命令
