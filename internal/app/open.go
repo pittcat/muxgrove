@@ -230,12 +230,23 @@ func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *
 	var explicitFocusPane string
 	var externalPathReuse bool
 	if res.SessionID == "" && cctx.Placement == "window" {
-		winEnv, werr := tmux.ResolveWindowEnvironment(ctx, tc, ws.WorkspaceID)
-		if werr != nil {
-			return res, werr
+		var winEnv *tmux.WindowEnvironment
+		var pt *pathReuseTarget
+		if len(sessions) > 0 {
+			var werr error
+			winEnv, werr = tmux.ResolveWindowEnvironment(ctx, tc, ws.WorkspaceID)
+			if werr != nil {
+				return res, werr
+			}
+			if winEnv == nil {
+				var perr error
+				pt, perr = findPathReuseWindow(ctx, tc, ws.Path)
+				if perr != nil {
+					return res, cli.NewError(cli.CodeInternal, "path window lookup failed: "+perr.Error(), cli.ExitInternal)
+				}
+			}
 		}
-		switch {
-		case winEnv != nil:
+		if winEnv != nil {
 			res.Reused = true
 			res.SessionID = winEnv.SessionID
 			res.WindowID = winEnv.WindowID
@@ -244,45 +255,21 @@ func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *
 			res.Panes = winEnv.Panes
 			res.Template = tmplRes.Name
 			res.Phase = "window_reused"
-		default:
-			pt, perr := findPathReuseWindow(ctx, tc, ws.Path)
-			if perr != nil {
-				return res, cli.NewError(cli.CodeInternal, "path window lookup failed: "+perr.Error(), cli.ExitInternal)
+		} else if pt != nil {
+			res.Reused = true
+			res.External = true
+			res.SessionID = pt.SessionID
+			res.WindowID = pt.WindowID
+			res.Panes = pt.RolePanes
+			res.Phase = "path_reused"
+			explicitFocusPane = pt.PaneID
+			externalPathReuse = true
+			if n, err := tc.RunChecked(ctx, "display-message", "-p", "-t", pt.WindowID, "#{window_name}"); err == nil {
+				res.WindowName = strings.TrimSpace(n)
 			}
-			if pt != nil {
-				res.Reused = true
-				res.External = true
-				res.SessionID = pt.SessionID
-				res.WindowID = pt.WindowID
-				res.Panes = pt.RolePanes
-				res.Phase = "path_reused"
-				explicitFocusPane = pt.PaneID
-				externalPathReuse = true
-				if n, err := tc.RunChecked(ctx, "display-message", "-p", "-t", pt.WindowID, "#{window_name}"); err == nil {
-					res.WindowName = strings.TrimSpace(n)
-				}
-			} else if hostSess := resolveCallerSessionID(ctx, tc, cctx); hostSess != "" {
-				gen := uuid.NewString()
-				winName := windowNameForWorkspace(ctx, st, ws)
-				winID, basePane, actualWinName, werr := tmux.CreateWindowInSession(ctx, tc, hostSess, winName, ws.Path, ws.WorkspaceID, gen, tmplRes.Env)
-				if werr != nil {
-					return res, &cli.AppError{
-						Code: cli.CodeInternal, Exit: cli.ExitInternal, Message: "failed to create tmux window: " + werr.Error(),
-						Phase: "tmux_window", Result: res, Cause: werr,
-					}
-				}
-				res.Created = true
-				res.SessionID = hostSess
-				res.WindowID = winID
-				res.WindowName = actualWinName
-				res.Generation = gen
-				res.Phase = "window_created"
-				if sn, err := tc.RunChecked(ctx, "display-message", "-p", "-t", hostSess, "#{session_name}"); err == nil {
-					res.SessionName = strings.TrimSpace(sn)
-				}
-				if lerr := runProvisionAndWindowLayout(ctx, cctx, tc, st, ws, tmplRes, winID, basePane, res); lerr != nil {
-					return res, lerr
-				}
+		} else {
+			if werr := createWindowInProjectSession(ctx, cctx, tc, st, ws, tmplRes, res); werr != nil {
+				return res, werr
 			}
 		}
 	}

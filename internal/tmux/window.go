@@ -13,6 +13,9 @@ const (
 	OptWindowWorkspace  = "@muxgrove_window_workspace"
 	OptWindowGeneration = "@muxgrove_window_generation"
 	OptWindowPath       = "@muxgrove_window_path"
+	// OptProjectSessionID marks a WT project session that hosts multiple worktree windows.
+	// Distinct from @muxgrove_workspace so it is never mistaken for a session-per-worktree binding.
+	OptProjectSessionID = "@muxgrove_project_id"
 )
 
 type ManagedWindowInfo struct {
@@ -29,10 +32,18 @@ type ManagedWindowInfo struct {
 // Window-mode environments are tagged on the window; session-managed windows are not.
 func ListManagedWindows(ctx context.Context, c *Client) ([]ManagedWindowInfo, error) {
 	format := "#{window_id}\t#{session_id}\t#{window_name}\t#{@muxgrove_window_workspace}\t#{@muxgrove_window_generation}\t#{@muxgrove_window_path}\t#{window_panes}"
-	out, err := c.RunChecked(ctx, "list-windows", "-a", "-F", format)
+	resRun, err := c.Run(ctx, "list-windows", "-a", "-F", format)
 	if err != nil {
 		return nil, err
 	}
+	if resRun.ExitCode != 0 {
+		msg := resRun.Stderr + resRun.Stdout
+		if strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to") || strings.Contains(msg, "No such file or directory") {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("tmux list-windows failed: %s", strings.TrimSpace(msg))
+	}
+	out := strings.TrimRight(resRun.Stdout, "\n")
 	var res []ManagedWindowInfo
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		if line == "" {
@@ -134,4 +145,53 @@ func CreateWindowInSession(ctx context.Context, c *Client, sessionID, name, cwd,
 		actualName = n
 	}
 	return winID, paneID, actualName, nil
+}
+
+// FindProjectSession finds a live WT project session tagged with projectID.
+func FindProjectSession(ctx context.Context, c *Client, projectID string) (sessionID, sessionName string, found bool, err error) {
+	if projectID == "" {
+		return "", "", false, nil
+	}
+	resRun, err := c.Run(ctx, "list-sessions", "-F", "#{session_id}\t#{session_name}\t#{@muxgrove_project_id}")
+	if err != nil {
+		return "", "", false, err
+	}
+	if resRun.ExitCode != 0 {
+		msg := resRun.Stderr + resRun.Stdout
+		if strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to") || strings.Contains(msg, "No such file or directory") {
+			return "", "", false, nil
+		}
+		return "", "", false, fmt.Errorf("tmux list-sessions failed: %s", strings.TrimSpace(msg))
+	}
+	out := strings.TrimRight(resRun.Stdout, "\n")
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if line == "" {
+			continue
+		}
+		f := splitFields(line, 3)
+		if f[2] == projectID {
+			return f[0], f[1], true, nil
+		}
+	}
+	return "", "", false, nil
+}
+
+// CreateProjectSession creates a session named WT-<name> tagged with OptProjectSessionID.
+// Never sets @muxgrove_workspace so the session itself is not a single-worktree binding.
+func CreateProjectSession(ctx context.Context, c *Client, name, cwd, projectID string) (sessID, winID, paneID, actualSessName, actualWinName string, err error) {
+	out, err := c.RunChecked(ctx, "new-session", "-d", "-s", name, "-c", cwd, "-P", "-F", "#{session_id}\t#{window_id}\t#{pane_id}\t#{window_name}")
+	if err != nil {
+		return "", "", "", "", "", err
+	}
+	f := splitFields(strings.Split(out, "\n")[0], 4)
+	sessID, winID, paneID, actualWinName = f[0], f[1], f[2], f[3]
+	if _, err = c.RunChecked(ctx, "set-option", "-t", sessID, OptProjectSessionID, projectID); err != nil {
+		return sessID, winID, paneID, "", "", err
+	}
+	if s, err := c.RunChecked(ctx, "display-message", "-p", "-t", sessID, "#{session_name}"); err == nil && s != "" {
+		actualSessName = s
+	} else {
+		actualSessName = name
+	}
+	return sessID, winID, paneID, actualSessName, actualWinName, nil
 }

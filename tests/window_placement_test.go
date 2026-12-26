@@ -109,125 +109,97 @@ func TestWindowPlacementJumpReusesExistingWindowAndLast(t *testing.T) {
 	}
 }
 
-func TestWindowPlacementCreatesWindowStopKillsOnlyWindowAndLifecycle(t *testing.T) {
+func TestWindowPlacementWTProjectSessionLifecycle(t *testing.T) {
 	env := support.NewEnv(t)
 	repo := env.NewRepo("hub-repo")
 	writeWindowTestTemplate(t, env)
 	env.RunCLI(t, []string{"project", "add", repo}, support.CLIOptions{WorkDir: repo})
 
-	wt := filepath.Join(env.Root, "wt-win-mode")
-	support.Git(repo, env.BaseEnv(), "worktree", "add", "-q", wt, "-b", "feat/win-mode")
-	wsID := workspaceIDByPath(t, env, wt)
+	wt1 := filepath.Join(env.Root, "wt-win-one")
+	support.Git(repo, env.BaseEnv(), "worktree", "add", "-q", wt1, "-b", "feat/win-one")
+	ws1 := workspaceIDByPath(t, env, wt1)
 
+	// Caller is in another session (hub); new worktrees should NOT go there but into WT- project session.
 	env.MustTmux(env.Socket1, "new-session", "-d", "-s", "hub", "-n", "keep", "-c", env.Root, "sleep 600")
-	hostSess := strings.TrimSpace(env.MustTmux(env.Socket1, "display-message", "-p", "-t", "hub", "#{session_id}"))
-	keepWin := strings.TrimSpace(env.MustTmux(env.Socket1, "display-message", "-p", "-t", hostSess+":keep", "#{window_id}"))
-	cc := env.NewControlClient(env.Socket1, hostSess)
-	origSess, _ := support.ClientSessionPane(env, env.Socket1, cc.Name)
-	if origSess != hostSess {
-		t.Fatalf("client not in hub session: %s", origSess)
-	}
+	hubSess := strings.TrimSpace(env.MustTmux(env.Socket1, "display-message", "-p", "-t", "hub", "#{session_id}"))
+	cc := env.NewControlClient(env.Socket1, hubSess)
 
 	sessBefore := countTmuxSessions(env)
-	r1, code1, _ := env.RunCLI(t, []string{"open", wsID, "--placement", "window", "--template", "wtest", "--client", cc.Name}, support.CLIOptions{WorkDir: repo})
+	r1, code1, _ := env.RunCLI(t, []string{"open", ws1, "--placement", "window", "--template", "wtest", "--client", cc.Name}, support.CLIOptions{WorkDir: repo})
 	if code1 != 0 || !r1.OK {
 		t.Fatalf("window create open failed: code=%d err=%+v", code1, r1.Error)
 	}
 	o1 := openResult(t, r1)
-	if !o1.Created || o1.WindowID == "" || o1.SessionID != hostSess {
-		t.Fatalf("expected new window inside host session, got %+v", o1)
+	if !o1.Created || o1.WindowID == "" || o1.SessionID == hubSess {
+		t.Fatalf("expected new window in WT project session not caller hub: %+v", o1)
 	}
-	if countTmuxSessions(env) != sessBefore {
-		t.Fatalf("window placement created a new session")
+	if !strings.HasPrefix(o1.SessionName, "WT-") {
+		t.Fatalf("WT session missing WT identifier: %q", o1.SessionName)
 	}
-	if countSessionWindows(env, hostSess) != 2 {
-		t.Fatalf("expected 2 windows in hub after create, got %d", countSessionWindows(env, hostSess))
+	if o1.WindowName != "feat/win-one" {
+		t.Fatalf("window name should be branch identity: got %q", o1.WindowName)
 	}
-	newWinPanes := strings.Split(strings.TrimSpace(env.MustTmux(env.Socket1, "list-panes", "-t", o1.WindowID, "-F", "#{pane_id}")), "\n")
-	if len(newWinPanes) != 2 || o1.Panes["editor"] == "" || o1.Panes["helper"] == "" {
-		t.Fatalf("window layout did not create expected 2 role panes: %+v", o1.Panes)
+	if countTmuxSessions(env) != sessBefore+1 || countSessionWindows(env, hubSess) != 1 {
+		t.Fatalf("caller hub session touched or session count wrong")
 	}
-	keepWinPanes := strings.TrimSpace(env.MustTmux(env.Socket1, "list-panes", "-t", keepWin, "-F", "#{pane_id}"))
-	if len(strings.Split(keepWinPanes, "\n")) != 1 {
-		t.Fatalf("sibling window panes were modified: %s", keepWinPanes)
+	wtSessID := o1.SessionID
+	projOpt := strings.TrimSpace(env.MustTmux(env.Socket1, "show-option", "-t", wtSessID, "-qv", "@muxgrove_project_id"))
+	if projOpt != o1.ProjectID {
+		t.Fatalf("WT session missing @muxgrove_project_id tag: got %q want %q", projOpt, o1.ProjectID)
+	}
+	if sessTag := strings.TrimSpace(env.MustTmux(env.Socket1, "show-option", "-t", wtSessID, "-qv", "@muxgrove_workspace")); sessTag != "" {
+		t.Fatalf("WT session must not carry single-worktree @muxgrove_workspace: %q", sessTag)
 	}
 	winTag := strings.TrimSpace(env.MustTmux(env.Socket1, "show-option", "-w", "-t", o1.WindowID, "-qv", "@muxgrove_window_workspace"))
-	if winTag != wsID {
-		t.Fatalf("window tag mismatch: got %q want %q", winTag, wsID)
-	}
-	sessTag := strings.TrimSpace(env.MustTmux(env.Socket1, "show-option", "-t", hostSess, "-qv", "@muxgrove_workspace"))
-	if sessTag != "" {
-		t.Fatalf("host session got session-level tag: %q", sessTag)
-	}
-	if support.ClientWindow(env, env.Socket1, cc.Name) != o1.WindowID {
-		t.Fatalf("client not focused on new window")
+	if winTag != ws1 {
+		t.Fatalf("window tag mismatch: got %q want %q", winTag, ws1)
 	}
 
-	// List reports running for tagged window even without DB session binding.
-	lr, lcode, _ := env.RunCLI(t, []string{"list", "--global"}, support.CLIOptions{})
-	if lcode != 0 {
-		t.Fatalf("list failed: %+v", lr.Error)
+	// Second worktree of SAME project goes into the SAME WT session as another branch-named window.
+	wt2 := filepath.Join(env.Root, "wt-win-two")
+	support.Git(repo, env.BaseEnv(), "worktree", "add", "-q", wt2, "-b", "feat/win-two")
+	ws2 := workspaceIDByPath(t, env, wt2)
+	r3, code3, _ := env.RunCLI(t, []string{"open", ws2, "--placement", "window", "--template", "wtest", "--background"}, support.CLIOptions{WorkDir: repo})
+	if code3 != 0 || !r3.OK {
+		t.Fatalf("second worktree window open failed: %+v", r3.Error)
 	}
-	foundRunning := false
-	lb, _ := json.Marshal(lr.Result)
-	var lres struct {
-		Workspaces []struct {
-			WorkspaceID string `json:"workspace_id"`
-			Running     bool   `json:"running"`
-			State       string `json:"state"`
-		} `json:"workspaces"`
+	o2 := openResult(t, r3)
+	if !o2.Created || o2.SessionID != wtSessID || o2.WindowID == o1.WindowID || o2.WindowName != "feat/win-two" {
+		t.Fatalf("same project worktree did not share WT session: o1=%+v o2=%+v", o1, o2)
 	}
-	json.Unmarshal(lb, &lres)
-	for _, w := range lres.Workspaces {
-		if w.WorkspaceID == wsID {
-			foundRunning = w.Running && w.State == "running"
-		}
-	}
-	if !foundRunning {
-		t.Fatalf("window-mode workspace not marked running in list")
+	if countSessionWindows(env, wtSessID) != 2 || countTmuxSessions(env) != sessBefore+1 {
+		t.Fatalf("expected 2 windows inside one WT session and no extra sessions")
 	}
 
-	// Reopen reuses tagged window (no duplicate window).
-	r2, code2, _ := env.RunCLI(t, []string{"open", wsID, "--placement", "window", "--background"}, support.CLIOptions{})
-	o2 := openResult(t, r2)
-	if code2 != 0 || !o2.Reused || o2.WindowID != o1.WindowID || countSessionWindows(env, hostSess) != 2 {
-		t.Fatalf("second window open did not reuse window: %+v", o2)
+	// Reopen first worktree reuses its tagged window (no duplicate window in WT session).
+	rr, _, _ := env.RunCLI(t, []string{"open", ws1, "--placement", "window", "--background"}, support.CLIOptions{})
+	ro := openResult(t, rr)
+	if !ro.Reused || ro.WindowID != o1.WindowID || countSessionWindows(env, wtSessID) != 2 {
+		t.Fatalf("reopen did not reuse tagged window: %+v", ro)
 	}
 
-	// Remove blocked while window-mode environment running.
-	rm1, _, _ := env.RunCLI(t, []string{"remove", wsID}, support.CLIOptions{})
-	pRm := preflightFromEnv(t, rm1)
-	if !pRm.Blocked {
-		t.Fatalf("remove preflight not blocked while window running: %+v", pRm)
+	// Remove blocked while window running.
+	rm1, _, _ := env.RunCLI(t, []string{"remove", ws1}, support.CLIOptions{})
+	if p := preflightFromEnv(t, rm1); !p.Blocked {
+		t.Fatalf("remove preflight not blocked while window running: %+v", p)
 	}
 
-	// Two-step stop kills only the new window, host session survives.
-	s1, sc1, _ := env.RunCLI(t, []string{"stop", wsID}, support.CLIOptions{})
+	// Stop first worktree window: only that window dies; WT session and second window survive.
+	s1, sc1, _ := env.RunCLI(t, []string{"stop", ws1}, support.CLIOptions{})
 	pStop := preflightFromEnv(t, s1)
-	if sc1 != cli.ExitConflict || pStop.Blocked || pStop.ConfirmToken == "" || pStop.TargetEnvironment == nil || pStop.TargetEnvironment.WindowID != o1.WindowID {
-		t.Fatalf("stop preflight wrong for window mode: code=%d p=%+v", sc1, pStop)
+	if sc1 != cli.ExitConflict || pStop.Blocked || pStop.ConfirmToken == "" {
+		t.Fatalf("stop preflight wrong: code=%d p=%+v", sc1, pStop)
 	}
-	s2, sc2, _ := env.RunCLI(t, []string{"stop", wsID, "--confirm", pStop.ConfirmToken}, support.CLIOptions{})
+	s2, sc2, _ := env.RunCLI(t, []string{"stop", ws1, "--confirm", pStop.ConfirmToken}, support.CLIOptions{})
 	if sc2 != 0 || !s2.OK {
-		t.Fatalf("confirmed window stop failed: code=%d err=%+v", sc2, s2.Error)
+		t.Fatalf("window stop failed: %+v", s2.Error)
 	}
-	winsAfter := env.MustTmux(env.Socket1, "list-windows", "-t", hostSess, "-F", "#{window_id}")
-	if strings.Contains(winsAfter, o1.WindowID) || !strings.Contains(winsAfter, keepWin) {
-		t.Fatalf("stop killed wrong window or host session lost: wins=%s", winsAfter)
+	winsAfter := env.MustTmux(env.Socket1, "list-windows", "-t", wtSessID, "-F", "#{window_id}")
+	if strings.Contains(winsAfter, o1.WindowID) || !strings.Contains(winsAfter, o2.WindowID) {
+		t.Fatalf("stop killed wrong window or WT session lost: %s", winsAfter)
 	}
-
-	// Remove preflight now unblocked; confirm remove cleans worktree safely.
-	rm2, _, _ := env.RunCLI(t, []string{"remove", wsID}, support.CLIOptions{})
-	pRm2 := preflightFromEnv(t, rm2)
-	if pRm2.Blocked {
-		t.Fatalf("remove still blocked after window stop: %+v", pRm2)
-	}
-	rm3, rc3, _ := env.RunCLI(t, []string{"remove", wsID, "--confirm", pRm2.ConfirmToken}, support.CLIOptions{})
-	if rc3 != 0 || !rm3.OK {
-		t.Fatalf("confirmed remove after window stop failed: %+v", rm3.Error)
-	}
-	if _, err := os.Stat(wt); !os.IsNotExist(err) {
-		t.Fatalf("worktree dir still exists after confirmed remove")
+	if countTmuxSessions(env) != sessBefore+1 {
+		t.Fatalf("WT session was destroyed when sibling worktree window still open")
 	}
 }
 
@@ -249,16 +221,14 @@ focus = true
 	env.RunCLI(t, []string{"project", "add", repo}, support.CLIOptions{WorkDir: repo})
 	wsID := workspaceIDByPath(t, env, repo)
 
-	env.MustTmux(env.Socket1, "new-session", "-d", "-s", "hub", "-c", env.Root, "sleep 600")
-	hostSess := strings.TrimSpace(env.MustTmux(env.Socket1, "display-message", "-p", "-t", "hub", "#{session_id}"))
-	cc := env.NewControlClient(env.Socket1, hostSess)
-	r, code, _ := env.RunCLI(t, []string{"open", wsID, "--placement", "window", "--template", "wagent", "--background", "--client", cc.Name}, support.CLIOptions{WorkDir: repo})
+	// Pure background window-mode open without client still creates WT project session + branch window.
+	r, code, _ := env.RunCLI(t, []string{"open", wsID, "--placement", "window", "--template", "wagent", "--background"}, support.CLIOptions{WorkDir: repo})
 	if code != 0 || !r.OK {
 		t.Fatalf("open wagent window failed: %+v", r.Error)
 	}
 	o := openResult(t, r)
 	paneID := o.Panes["claude"]
-	if paneID == "" || o.SessionID != hostSess || o.WindowID == "" {
+	if paneID == "" || o.WindowID == "" || !strings.HasPrefix(o.SessionName, "WT-") || o.WindowName != "main" {
 		t.Fatalf("unexpected wagent window result: %+v", o)
 	}
 

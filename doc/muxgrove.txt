@@ -21,16 +21,20 @@ Placement has two modes (`--placement` global flag / `placement` setup option):
 - `session` (CLI default): one worktree maps to at most one managed tmux session
   per tmux server socket, tracked via session options `@muxgrove_workspace`,
   `@muxgrove_generation`, `@muxgrove_path` and a DB binding.
-- `window`: `open` first reuses an existing tagged window for the workspace, then
+- `window`: session carries `WT` marker (`WT-<project>`), windows carry branch
+  identity. `open` first reuses an existing tagged window for the workspace, then
   any existing window/pane on the same socket whose cwd belongs to the worktree
-  (preferring `editor` role / `nvim` pane, then active pane), switching client to
-  it without creating a session, binding or touching session options. When no
-  window matches, `open` creates a new window inside the caller's current session
-  (fallback to session creation when no caller session context exists), tagged on
-  window options `@muxgrove_window_workspace` / `@muxgrove_window_generation` /
-  `@muxgrove_window_path` and pane roles. Window names: main worktree uses project
-  alias/name, other branches use branch name. Tagged window layouts apply only the
-  template's first window group inside that window.
+  (preferring `editor` role / `nvim` pane, then active pane — e.g. jumping main
+  branch jumps straight back to an already-open window without creating anything),
+  switching client to it without creating a binding or touching session options.
+  When no window matches (e.g. new worktree or branch not yet open), `open` creates
+  a branch-named window (`main`, `feat/x`) inside the project's `WT-<project>`
+  session (tagged with session option `@muxgrove_project_id`, created on demand and
+  never given `@muxgrove_workspace`), so all worktrees of one project live as
+  windows in the same `WT-` session. Window options `@muxgrove_window_workspace` /
+  `@muxgrove_window_generation` / `@muxgrove_window_path` and pane roles tag the
+  worktree; layouts apply only the template's first window group inside that
+  window.
   Lifecycle for tagged windows: `stop` kills only that window (`kill-window`) after
   two-step confirmation and tag/generation verification; `remove` is blocked while
   any window or session environment is running. Windows merely jumped to by path

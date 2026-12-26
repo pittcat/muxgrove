@@ -112,7 +112,8 @@ automatically (no global `PATH` change needed):
     require("muxgrove").setup({
       -- binary = "muxgrove", -- optional override; default: bundled ./muxgrove if present, else PATH
       -- picker = "auto",     -- "auto" (Snacks -> fzf-lua -> builtin) or "builtin" / "snacks" / "fzf-lua"
-      -- placement = "window", -- "window": jump to existing window by worktree path or open in current session;
+      -- placement = "window", -- "window": WT-<project> session per project, branch-named windows per worktree;
+                              -- jump to already-open windows by worktree path without creating anything
                               -- "session" (default when omitted): dedicated session per worktree
       -- socket = nil,      -- default: --socket, else caller TMUX socket, else private socket
       -- state_dir = nil,   -- default: $XDG_DATA_HOME/muxgrove or ~/.local/share/muxgrove

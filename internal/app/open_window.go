@@ -6,9 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/google/uuid"
 	"muxgrove/internal/cli"
 	"muxgrove/internal/store"
 	"muxgrove/internal/template"
+
 	"muxgrove/internal/tmux"
 )
 
@@ -86,7 +88,6 @@ func findPathReuseWindow(ctx context.Context, tc *tmux.Client, worktreePath stri
 		}
 	}
 
-	// Prefer editor/nvim pane inside chosen window; otherwise its active pane if cwd matches; else first match.
 	pick := best.panes[0]
 	for _, p := range best.panes {
 		if paneEditorScore(p) > paneEditorScore(pick) {
@@ -130,8 +131,8 @@ func sanitizeWindowName(s string) string {
 		}
 	}
 	out := strings.Trim(b.String(), "-.")
-	if len(out) > 28 {
-		out = out[:28]
+	if len(out) > 40 {
+		out = out[:40]
 	}
 	if out == "" {
 		return "wt"
@@ -140,12 +141,16 @@ func sanitizeWindowName(s string) string {
 }
 
 func windowNameForWorkspace(ctx context.Context, st *store.Store, ws *store.Workspace) string {
-	if !ws.IsMain && ws.Branch != "" {
+	// Window names carry the branch identity (e.g. main, feat/auth).
+	if ws.Branch != "" {
 		return sanitizeWindowName(ws.Branch)
 	}
-	proj, err := st.GetProject(ctx, ws.ProjectID)
+	return sanitizeWindowName(filepath.Base(ws.Path))
+}
+
+func projectSessionSlug(ctx context.Context, st *store.Store, ws *store.Workspace) string {
 	base := filepath.Base(ws.Path)
-	if err == nil && proj != nil {
+	if proj, err := st.GetProject(ctx, ws.ProjectID); err == nil && proj != nil {
 		switch {
 		case proj.Alias != "":
 			base = proj.Alias
@@ -156,7 +161,93 @@ func windowNameForWorkspace(ctx context.Context, st *store.Store, ws *store.Work
 		}
 	}
 	base = strings.TrimPrefix(base, ".")
-	return sanitizeWindowName(base)
+	slug := sanitizeWindowName(base)
+	slug = strings.ReplaceAll(slug, "/", "-")
+	slug = strings.Trim(slug, "-.")
+	if slug == "" {
+		slug = "proj"
+	}
+	return slug
+}
+
+func createNewProjectSession(ctx context.Context, tc *tmux.Client, st *store.Store, ws *store.Workspace) (sessID, sessName, winID, paneID string, err error) {
+	slug := projectSessionSlug(ctx, st, ws)
+	name := "WT-" + slug
+	id, wID, pID, actualSess, _, cerr := tmux.CreateProjectSession(ctx, tc, name, ws.Path, ws.ProjectID)
+	if cerr != nil {
+		short := ws.ProjectID
+		if len(short) > 4 {
+			short = short[:4]
+		}
+		id, wID, pID, actualSess, _, cerr = tmux.CreateProjectSession(ctx, tc, "WT-"+slug+"-"+short, ws.Path, ws.ProjectID)
+		if cerr != nil {
+			return "", "", "", "", cerr
+		}
+	}
+	return id, actualSess, wID, pID, nil
+}
+
+func tagWindowForWorkspace(ctx context.Context, tc *tmux.Client, windowID, wsID, gen, path string) error {
+	for _, kv := range [][2]string{
+		{tmux.OptWindowWorkspace, wsID},
+		{tmux.OptWindowGeneration, gen},
+		{tmux.OptWindowPath, path},
+	} {
+		if err := tc.SetWindowOpt(ctx, windowID, kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	return tc.SetWindowOpt(ctx, windowID, "automatic-rename", "off")
+}
+
+// createWindowInProjectSession creates a branch-named window in the project's WT- session
+// (creating the WT- session on first worktree) and applies template layout inside it.
+func createWindowInProjectSession(ctx context.Context, cctx *cli.Context, tc *tmux.Client, st *store.Store, ws *store.Workspace, tmplRes *template.Resolved, res *OpenResult) error {
+	gen := uuid.NewString()
+	winName := windowNameForWorkspace(ctx, st, ws)
+	projSessID, projSessName, found, ferr := tmux.FindProjectSession(ctx, tc, ws.ProjectID)
+	if ferr != nil {
+		return ferr
+	}
+
+	var winID, basePane, actualWinName string
+	if found {
+		hostSess := projSessID
+		wID, bPane, aName, werr := tmux.CreateWindowInSession(ctx, tc, hostSess, winName, ws.Path, ws.WorkspaceID, gen, tmplRes.Env)
+		if werr != nil {
+			return &cli.AppError{
+				Code: cli.CodeInternal, Exit: cli.ExitInternal, Message: "failed to create tmux window in project session: " + werr.Error(),
+				Phase: "tmux_window", Result: res, Cause: werr,
+			}
+		}
+		winID, basePane, actualWinName = wID, bPane, aName
+		res.SessionID = projSessID
+		res.SessionName = projSessName
+	} else {
+		hostSess, sessName, firstWin, firstPane, werr := createNewProjectSession(ctx, tc, st, ws)
+		if werr != nil {
+			return &cli.AppError{
+				Code: cli.CodeInternal, Exit: cli.ExitInternal, Message: "failed to create WT project session: " + werr.Error(),
+				Phase: "tmux_session", Result: res, Cause: werr,
+			}
+		}
+		if err := tagWindowForWorkspace(ctx, tc, firstWin, ws.WorkspaceID, gen, ws.Path); err != nil {
+			return err
+		}
+		if _, err := tc.RunChecked(ctx, "rename-window", "-t", firstWin, winName); err != nil {
+			return err
+		}
+		winID, basePane, actualWinName = firstWin, firstPane, winName
+		res.SessionID = hostSess
+		res.SessionName = sessName
+	}
+
+	res.WindowID = winID
+	res.WindowName = actualWinName
+	res.Generation = gen
+	res.Created = true
+	res.Phase = "window_created"
+	return runProvisionAndWindowLayout(ctx, cctx, tc, st, ws, tmplRes, winID, basePane, res)
 }
 
 func runProvisionAndWindowLayout(ctx context.Context, cctx *cli.Context, tc *tmux.Client, st *store.Store, ws *store.Workspace, tmplRes *template.Resolved, windowID, basePaneID string, res *OpenResult) error {
@@ -185,23 +276,4 @@ func runProvisionAndWindowLayout(ctx context.Context, cctx *cli.Context, tc *tmu
 		}
 	}
 	return nil
-}
-
-func resolveCallerSessionID(ctx context.Context, tc *tmux.Client, cctx *cli.Context) string {
-	client := resolveClient(ctx, tc, cctx)
-	if client != "" && tc.ClientExists(ctx, client) {
-		if fromSess, _, _, err := tc.ClientLocation(ctx, client); err == nil && fromSess != "" {
-			return fromSess
-		}
-	}
-	pane := cctx.Pane
-	if pane == "" {
-		pane = cctx.EnvValue("TMUX_PANE")
-	}
-	if pane != "" {
-		if s, err := tc.RunChecked(ctx, "display-message", "-p", "-t", pane, "#{session_id}"); err == nil {
-			return strings.TrimSpace(s)
-		}
-	}
-	return ""
 }
