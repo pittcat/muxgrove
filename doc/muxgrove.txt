@@ -1,0 +1,219 @@
+*muxgrove.txt*  MuxGrove workspace manager (git worktrees + tmux + agents)  *muxgrove*
+
+==============================================================================
+CONTENTS                                                        *muxgrove-contents*
+
+1. Overview ................................................... |muxgrove-overview|
+2. Requirements and installation .............................. |muxgrove-install|
+3. Neovim commands ............................................ |muxgrove-commands|
+4. Lua API .................................................... |muxgrove-api|
+5. CLI and JSON v1 ............................................ |muxgrove-cli|
+6. Templates and trust ........................................ |muxgrove-templates|
+7. Agent hooks and resume ..................................... |muxgrove-agents|
+8. Tmux popup ................................................. |muxgrove-popup|
+9. Breaking changes and rollback .............................. |muxgrove-cutover|
+
+==============================================================================
+1. Overview                                                     *muxgrove-overview*
+
+MuxGrove manages local Git worktrees and tmux sessions as independent workspaces.
+One worktree maps to at most one managed tmux session per tmux server socket.
+Project identity comes from Git's common directory; tmux targeting always uses
+explicit `-S <socket>` and runtime IDs (`$session_id`, `@window_id`, `%pane_id`)
+plus user options `@muxgrove_workspace`, `@muxgrove_generation`, `@muxgrove_path`.
+Session or window names are never used as identity.
+
+Three entrypoints share the same Go service:
+- CLI `muxgrove` with JSON v1 output (`--json`).
+- Bubble Tea manager (`muxgrove pick` / `muxgrove popup`) and tmux `display-popup`.
+- Neovim Lua plugin (`lua/muxgrove/`), using `vim.system` argument arrays only.
+
+Legacy `worktree-tmux` files were removed in cutover. MuxGrove never imports,
+executes or adopts legacy plugin sessions or config.
+
+==============================================================================
+2. Requirements and installation                               *muxgrove-install*
+
+Requirements:
+- git >= 2.31 (worktree porcelain -z)
+- tmux >= 3.3
+- Neovim >= 0.10 (`vim.system`, `vim.uv`)
+- Optional: Claude Code and Codex CLIs for agent tasks/resume. Login is only
+  needed when you actually run an agent, never for plain worktree browsing.
+
+Build CLI from repository root: >
+  go build -o ~/.local/bin/muxgrove ./cmd/muxgrove
+<
+Install Neovim plugin: add this repository root to `runtimepath` with your
+plugin manager (or clone the repo and set `vim.opt.rtp:prepend(path)`), and put
+`muxgrove` binary on PATH (or pass `binary` in setup). Run `:checkhealth muxgrove`.
+
+Neovim setup (optional; defaults work without it): >
+  require("muxgrove").setup({
+    binary = "muxgrove",
+    -- socket = nil,       -- explicit tmux socket; default uses TMUX or private socket
+    -- state_dir = nil,    -- SQLite + locks directory
+    -- picker = "auto",    -- "builtin", "snacks", "fzf-lua" (builtin fallback always works)
+  })
+<
+No keymaps are created by default; no tmux or git commands run on plugin load.
+
+==============================================================================
+3. Neovim commands                                            *muxgrove-commands*
+
+:MuxGrove [global]      Open async picker (current project or global scope).
+:MuxGroveGlobal         Open picker in global scope.
+:MuxGroveNew [branch]   Create branch + worktree and open (prompts if no branch).
+:MuxGroveLast           Return requesting client to previous location.
+:MuxGroveActions        Pick a workspace then open/background/pin/stop/remove.
+:MuxGroveWaiting        Pick from agents waiting for input and focus that pane.
+:MuxGroveStop {id}      Two-step stop with confirmation prompt.
+:MuxGroveRemove {id}    Two-step remove with impact preview and confirmation.
+:MuxGroveDiff {id}      Read-only diff of current buffer vs same relative file in
+                        workspace {id} (two `nofile` readonly scratch buffers).
+:checkhealth muxgrove   Diagnose binary presence, protocol match and dependencies.
+
+==============================================================================
+4. Lua API                                                          *muxgrove-api*
+
+All callbacks receive `(err, result)` asynchronously. Stale responses sharing
+a request tag are dropped before invoking callbacks.
+
+`require("muxgrove").pick({ scope = "project"|"global", adapter = "auto" })`
+`require("muxgrove").open({ workspace_id = id, background = false, task = "..." })`
+`require("muxgrove").create({ branch = b, start = "HEAD", template = "claude" })`
+`require("muxgrove").last()`
+`require("muxgrove").stop({ workspace_id = id, confirm = function(pf) return true end })`
+`require("muxgrove").remove({ workspace_id = id, confirm = function(pf) return false end })`
+  In `confirm(preflight, done)` return a boolean synchronously or call `done(bool)`.
+  Cancel always makes zero destructive calls.
+
+`require("muxgrove").edit_in_worktree({ workspace_id = id, file = path, line = n }, cb)`
+  Resolves the relative file in target worktree, verifies existence and that
+  its realpath does not escape via symlink, then connects via local RPC only to
+  a Neovim RPC registered on a pane of the verified binding. Clamps line to last
+  line of target file; never modifies the source unsaved buffer; never creates
+  a buffer for a missing target file. Environment open still succeeds even if
+  file is missing or RPC is unavailable.
+
+`require("muxgrove").diff_worktree({ workspace_id = id }, cb)`
+`require("muxgrove.status").line()` / `require("muxgrove").statusline()`
+  Pure cached statusline string; never spawns subprocesses. Populate cache via
+  `require("muxgrove.status").refresh()`. Notifications are deduplicated per
+  `(socket, workspace, role, provider, event_at, status)` waiting event.
+
+==============================================================================
+5. CLI and JSON v1                                                    *muxgrove-cli*
+
+Global flags (accepted before or after subcommand):
+  `--json` `--non-interactive` `--socket <path>` `--state-dir <dir>` `--cwd <dir>`
+  `--client <client>` `--config <toml>` `--template <name>` `--provider <name>`
+
+`--json` prints exactly one JSON document on stdout: `version` (1), `ok`,
+`command`, `result`, `warnings`, and on failure `error` (`code`, `message`,
+`phase`, `details`), `phase`, `actions`. Logs go to stderr. Machine mode never
+reads interactive stdin for confirmation.
+
+Exit codes:
+  0 success, 2 invalid input, 3 conflict / confirmation_required / trust_required,
+  4 dependency missing, 5 partial success, 1 internal error.
+
+Socket selection (KTD3): explicit `--socket` first, then socket extracted from
+calling process `TMUX`, else private socket `<state_dir>/muxgrove.sock`. All
+tmux invocations pass `-S <socket>` with `TMUX` and `TMUX_TMPDIR` removed from
+child env.
+
+Subcommands:
+  project add|scan|list|alias|group|set-template
+  list | status [--project ref] [--global] [--archived] [--waiting]
+  new [branch] [--new | --checkout b] [--start ref] [--path dir] [--project ref]
+      [--template name] [--task text] [--task-role role] [--background]
+  open [ref] [--workspace id] [--background] [--template name] [--task text] [--task-role role]
+  last | focus [ref] [--role r] [--client c]
+  stop [ref] [--confirm token]      remove [ref] [--confirm token]
+  unbind [ref] [--socket path]      pin|unpin|archive|restore [ref]
+  template list|preview|trust|revoke
+  agent capabilities|launch|send|status|waiting|resume|resume-options|hook|hook-config
+  editor locate|register-rpc
+  pick | popup | doctor | version | completion bash|zsh|fish
+
+==============================================================================
+6. Templates and trust                                         *muxgrove-templates*
+
+Built-in templates: `minimal`, `claude`, `codex`, `multi-agent`.
+TOML priority: builtin < user (`$XDG_CONFIG_HOME/muxgrove/config.toml`) < project
+(`.muxgrove.toml` in worktree or main root) < explicit (`--config` / `--template`).
+Named templates replace the whole template entry (`[templates.<name>]`).
+Use full TOML array-of-table paths under `templates.<name>`: >
+  default_template = "flow"
+  [templates.flow.init]
+  copy = [".env.example:.env"]
+  symlink = [".env:.env-link"]
+  env = { APP_ENV = "dev" }
+  hooks = ["sh ./scripts/setup.sh"]
+  pre_stop = []
+  pre_remove = []
+
+  [[templates.flow.windows]]
+  name = "dev"
+  [[templates.flow.windows.panes]]
+  role = "editor"
+  command = ["nvim"]
+  focus = true
+  [[templates.flow.windows.panes]]
+  role = "claude"
+  provider = "claude"
+  [templates.flow.windows.panes.split]
+  target = "editor"
+  direction = "right"
+  size = 35
+<
+Init (`init` block) runs once per workspace and is skipped on reopen. Completed
+steps are recorded individually so retries do not re-run finished hooks.
+`command` is an argv array (no shell); hooks run via `sh -c` only when template
+is trusted. Copies never overwrite existing files and never follow symlink
+escapes; `cwd` must stay inside the worktree.
+
+Project `.muxgrove.toml` is untrusted until its content sha256 digest matches the
+recorded `trusted_digest`. `template preview` is pure (no side effects).
+`template trust` records the current digest; editing the file invalidates trust.
+
+==============================================================================
+7. Agent hooks and resume                                        *muxgrove-agents*
+
+Print reviewable config: `muxgrove agent hook-config --provider claude` or
+`--provider codex`. Merge manually into Claude settings or Codex `hooks.json`;
+Codex also requires `/hooks` review/trust. MuxGrove never edits user dotfiles.
+Revoke by removing the `muxgrove agent hook` entries.
+
+Resume:
+  `muxgrove agent resume-options --workspace <id> [--socket s]`
+  `muxgrove agent resume --workspace <id> --role <r> --mode exact|new [--force]`
+Per-socket conversation IDs are recorded independently. Process alive -> reuse
+process (no restart). Offline + exact ID -> `exact_resume` offered; missing ID ->
+only `new` offered; MuxGrove never falls back silently to `--continue` and never
+re-sends previous task text on resume.
+
+==============================================================================
+8. Tmux popup                                                       *muxgrove-popup*
+
+Source `integrations/tmux/muxgrove.conf` or bind yourself: >
+  bind-key g display-popup -E -d "#{pane_current_path}" -w 90% -h 85% \
+    "muxgrove --socket '#{socket_path}' pick --client '#{client_name}'"
+<
+The popup passes the originating socket and client so foreground opens switch
+only the invoking client and `last` returns that client to its prior pane.
+
+==============================================================================
+9. Breaking changes and rollback                                  *muxgrove-cutover*
+
+- New binary and Lua module names (`muxgrove`), new commands and flags.
+- Legacy `:Worktree*` commands, `worktree-tmux` Lua modules, rockspec and
+  window-per-repo naming are removed. MuxGrove never adopts existing non-managed
+  tmux windows/sessions.
+- Rollback: stop using MuxGrove commands, remove tmux/Claude/Codex hook entries
+  you enabled, and restore the previous plugin revision (e.g. commit before
+  MuxGrove cutover, `850da22`). MuxGrove's SQLite DB and worktrees are left intact
+  and are never auto-deleted.
+
+vim:tw=78:ts=8:ft=help:norl:

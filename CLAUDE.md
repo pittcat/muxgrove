@@ -2,95 +2,56 @@
 
 ## 项目概述
 
-worktree-tmux.nvim 是一个 Neovim 插件，用于管理 Git Worktree 和 Tmux Window 的自动化关联。
+本仓库交付 **MuxGrove Workspace Manager**：单仓库内包含独立 Go CLI / TUI 与 Neovim 插件，用于把 Git Worktree、tmux Session 与 Claude Code / Codex 对话组织为可搜索的工作环境。一棵工作树在同一 tmux socket 上至多一个受管 Session。
 
 ## 项目结构
 
 ```
-worktree-tmux.nvim/
-├── plugin/worktree-tmux.lua     # 插件入口，定义 Vim 命令
-├── lua/worktree-tmux/
-│   ├── init.lua                 # 主模块入口
-│   ├── config.lua               # 配置管理
-│   ├── types.lua                # 类型定义
-│   ├── core.lua                 # 核心业务逻辑
-│   ├── tmux.lua                 # Tmux 操作封装
-│   ├── git.lua                  # Git 操作封装
-│   ├── sync.lua                 # 文件同步
-│   ├── async.lua                # 异步执行
-│   ├── notify.lua               # 通知封装
-│   ├── health.lua               # 健康检查
-│   ├── utils.lua                # 工具函数
-│   ├── log/                     # 日志系统
-│   │   ├── init.lua
-│   │   ├── vlog.lua
-│   │   ├── logger.lua
-│   │   ├── debug.lua
-│   │   └── file_logger.lua
-│   └── ui/                      # UI 组件
-│       ├── init.lua
-│       ├── input.lua
-│       ├── confirm.lua
-│       ├── picker.lua
-│       └── progress.lua
-├── spec/                        # 测试文件
-└── doc/                         # 帮助文档
+cmd/muxgrove/               Go CLI 入口（main.go 注入 TUI runner）
+internal/
+  cli/                      JSON v1 输出协议、退出码、Context 与 socket/env 处理
+  app/                      业务服务与命令处理器（list/create/open/template/lifecycle/agent/events/editor/doctor/completion）
+  git/                      Git porcelain -z 清单、分支与 worktree 创建/移除、状态快照
+  tmux/                     显式 -S tmux client、Session 选项校验、多窗口布局与缺口修复
+  store/                    modernc.org/sqlite 持久层（schema.sql、注册表、绑定、visit、对话、操作、偏好）
+  template/                 TOML 模板解析、整份覆盖、路径校验与分阶段初始化
+  agent/                    Claude/Codex 能力、任务投递与防重放、Hook 白名单事件与精确恢复
+  tui/                      Bubble Tea 模型与视图（TUI/Popup 共用，直接调用 app 层）
+templates/                  内置 minimal / claude / codex / multi-agent TOML 与 embed FS
+lua/muxgrove/               Neovim 客户端（client/init/picker/health/files/status）
+plugin/muxgrove.lua         仅注册新命令；不加载旧插件、不执行外部命令
+integrations/               tmux popup 配置与 agent hooks 接入说明
+tests/                      Go 集成测试（全部使用临时隔离 tmux socket 与 HOME/XDG）与 support 夹具
+spec/muxgrove/              Plenary Busted Lua 单元测试
+doc/muxgrove.txt            Vim help 文档
 ```
 
-## 开发规范
+## 不可违反的安全规则（KTD3 / Verification Contract）
 
-### Lua 代码风格
-
-- 使用 4 空格缩进
-- 函数使用 `function M.name()` 风格
-- 使用 LuaCATS 注解提供类型信息
-- 模块使用 `local M = {}` + `return M` 模式
-
-### 测试
-
-运行测试：
-```bash
-nvim --headless -c "PlenaryBustedDirectory spec/"
-```
-
-### 日志
-
-```lua
-local log = require("worktree-tmux.log")
-log.info("message")
-log.debug("debug info", { data = "value" })
-```
-
-环境变量：
-- `WORKTREE_LOG_LEVEL` - 日志级别 (trace/debug/info/warn/error)
-- `WORKTREE_ENV=production` - 生产模式
-
-## 核心模块说明
-
-### config.lua
-管理配置的深度合并和验证。使用 `config.get("key.subkey")` 访问配置。
-
-### core.lua
-核心业务逻辑，协调 git, tmux, sync 模块。主要函数：
-- `create_worktree_window(branch, base)`
-- `delete_worktree_window(path)`
-- `sync_worktrees()`
-
-### tmux.lua
-Tmux CLI 封装。所有函数返回 `(success, error_msg)` 元组。
-
-### git.lua
-Git CLI 封装。包含 worktree 操作和分支管理。
-
-### ui/
-UI 组件，支持 nui.nvim 和 vim.ui fallback。
+- 测试和代码调用 tmux 一律显式 `tmux -S <socket>`，清除子进程 `TMUX`、`TMUX_TMPDIR`，确保 UTF-8 locale（`LC_ALL=en_US.UTF-8` 或调用端 UTF-8 locale），否则 tmux 会把 `-F` 里的 TAB 替换成 `_`。
+- 绝不接触用户默认 socket、真实 Neovim 实例、真实 `~/.claude` 或 `~/.codex` 配置。测试只清理本测试创建的 socket / 临时目录。
+- 工作树移除禁止 `git worktree remove --force`、禁止递归兜底删除非空目录；主工作树、锁定项、脏改动/忽略文件、跨 socket 活动绑定一律阻止。
+- 任务正文绝不写入 SQLite、preferences、日志或持久模板；Hook 仅解析白名单字段（不解析 `prompt` / `message` / `last_assistant_message`）。
+- 机器模式（`--json`）不读 stdin 确认；`stop`/`remove` 两步使用短期单次确认 token，状态变化后必须重新预检。
 
 ## 常用命令
 
-```vim
-:WorktreeCreate feature/auth main   " 创建 worktree
-:WorktreeJump                       " 跳转
-:WorktreeDelete                     " 删除
-:WorktreeSync                       " 同步
-:checkhealth worktree-tmux          " 健康检查
+```bash
+go vet ./...
+go test -race -count=1 ./...
+go build -o /tmp/muxgrove ./cmd/muxgrove
+
+# Lua 单元测试（需要 plenary.nvim 路径通过 PLENARY_PATH 或默认 lazy 路径提供）
+nvim --headless -u spec/minimal_init.lua --noplugin -i NONE \
+  -c "runtime! plugin/plenary.vim" \
+  -c "PlenaryBustedDirectory spec/muxgrove { minimal_init = 'spec/minimal_init.lua' }" \
+  -c "qa!"
+
+luacheck lua/muxgrove plugin/muxgrove.lua --globals vim
 ```
+
+## Lua 代码风格
+
+- 4 空格缩进；模块使用 `local M = {}` + `return M`。
+- 外部进程只用 `vim.system(argv_array, opts, cb)` 或 `vim.system(...):wait()`，禁止拼 shell 字符串。
+- 选择器按 `workspace_id` 或表身份操作，禁止反解析显示行；确认取消零副作用。

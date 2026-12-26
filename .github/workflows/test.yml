@@ -6,57 +6,62 @@ on:
   pull_request:
     branches: [main]
 
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        neovim-version: ['stable', 'nightly']
+permissions:
+  contents: read
 
+jobs:
+  go-tests:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install tmux (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y tmux
+
+      - name: Install tmux (macOS)
+        if: runner.os == 'macOS'
+        run: brew install tmux
 
       - name: Install Neovim
         uses: rhysd/action-setup-vim@v1
         with:
           neovim: true
-          version: ${{ matrix.neovim-version }}
+          version: stable
 
-      - name: Install tmux
-        run: sudo apt-get install -y tmux
-
-      - name: Install Lua
-        uses: leafo/gh-actions-lua@v10
-        with:
-          luaVersion: "5.1"
-
-      - name: Install LuaRocks
-        uses: leafo/gh-actions-luarocks@v4
-
-      - name: Install dependencies
-        run: |
-          luarocks install busted
-          luarocks install nlua
-
-      - name: Clone plenary.nvim
+      - name: Clone plenary.nvim for Lua specs
         run: |
           mkdir -p ~/.local/share/nvim/lazy
           git clone --depth 1 https://github.com/nvim-lua/plenary.nvim ~/.local/share/nvim/lazy/plenary.nvim
 
-      - name: Clone nui.nvim
-        run: |
-          git clone --depth 1 https://github.com/MunifTanjim/nui.nvim ~/.local/share/nvim/lazy/nui.nvim
+      - name: Go vet
+        run: go vet ./...
 
-      - name: Run tests
-        run: |
-          nvim --headless -u spec/minimal_init.lua -c "PlenaryBustedDirectory spec/ {minimal_init = 'spec/minimal_init.lua'}"
+      - name: Go race and integration tests
+        run: go test -race -count=1 -timeout 10m ./...
 
-  lint:
+      - name: Plenary Lua specs (isolated init)
+        env:
+          PLENARY_PATH: ${{ env.HOME }}/.local/share/nvim/lazy/plenary.nvim
+        run: |
+          nvim --headless -u spec/minimal_init.lua --noplugin -i NONE \
+            -c "runtime! plugin/plenary.vim" \
+            -c "PlenaryBustedDirectory spec/muxgrove { minimal_init = 'spec/minimal_init.lua' }" \
+            -c "qa!"
+
+  lua-lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Lint with luacheck
+      - name: Luacheck new Neovim client
         uses: lunarmodules/luacheck@v1
         with:
-          args: lua/ --globals vim --no-max-line-length
+          args: lua/muxgrove plugin/muxgrove.lua --globals vim

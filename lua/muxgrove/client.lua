@@ -80,15 +80,15 @@ end
 function M.new_gate()
     local gens = {}
     return {
-        next = function(self, tag)
+        next = function(_self, tag)
             tag = tag or "default"
             gens[tag] = (gens[tag] or 0) + 1
             return gens[tag]
         end,
-        current = function(self, tag)
+        current = function(_self, tag)
             return gens[tag or "default"] or 0
         end,
-        is_current = function(self, tag, gen)
+        is_current = function(_self, tag, gen)
             return gens[tag or "default"] == gen
         end,
     }

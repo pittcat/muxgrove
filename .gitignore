@@ -44,3 +44,7 @@ coverage/
 
 # Serena MCP
 .serena/
+
+# Go build artifacts
+/muxgrove
+/dist/

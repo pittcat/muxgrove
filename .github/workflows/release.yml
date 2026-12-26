@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version string embedded in binary (default: tag or 0.0.0-dev)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: darwin
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build cross-platform bundles (CGO disabled)
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+        run: |
+          set -euo pipefail
+          VERSION="${{ github.ref_name }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ]; then
+            VERSION="${{ inputs.version }}"
+          fi
+          [ -n "$VERSION" ] && [ "$VERSION" != "main" ] || VERSION="v0.0.0-dev"
+          PKG="muxgrove_${VERSION}_${GOOS}_${GOARCH}"
+          mkdir -p "$PKG"
+          go build -trimpath -ldflags "-X muxgrove/internal/app.Version=${VERSION}" -o "$PKG/muxgrove" ./cmd/muxgrove
+          # Build a host tool for completion generation (linux/amd64 host)
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/muxgrove-host ./cmd/muxgrove
+          mkdir -p "$PKG/completions"
+          /tmp/muxgrove-host completion bash > "$PKG/completions/muxgrove.bash"
+          /tmp/muxgrove-host completion zsh  > "$PKG/completions/_muxgrove"
+          /tmp/muxgrove-host completion fish > "$PKG/completions/muxgrove.fish"
+          cp -R plugin lua templates integrations doc "$PKG/"
+          cp README.md README.zh-CN.md LICENSE "$PKG/"
+          tar -czf "${PKG}.tar.gz" "$PKG"
+          sha256sum "${PKG}.tar.gz" > checksum-${GOOS}-${GOARCH}.txt
+
+      - name: Upload bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            muxgrove_*.tar.gz
+            checksum-*.txt
+
+  release:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    needs: [build]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bundle-*
+          merge-multiple: true
+
+      - name: Write SHA256SUMS
+        run: cat checksum-*.txt > SHA256SUMS
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            muxgrove_*.tar.gz
+            SHA256SUMS
+          body: |
+            ## MuxGrove release
+
+            Independent Go CLI + Bubble Tea TUI/Popup + Neovim plugin. Does not require `workmux`.
+
+            ### Breaking changes
+            - Replaces legacy `worktree-tmux` Neovim plugin and `:Worktree*` commands (removed in U12 cutover).
+            - One worktree per managed tmux session on a socket; explicit `-S` socket targeting.
+            - Old tmux sessions/windows are never adopted automatically.
+
+            ### Rollback
+            Stop MuxGrove commands, remove any user-enabled tmux bindings and Claude/Codex hook entries you
+            installed, and restore the previous plugin revision. SQLite DB and worktrees are preserved.
+
+            ### Real-agent verification note
+            Automated tests use fake agent binaries and hook fixtures in isolated tmux servers.
+            Live authenticated provider model round-trips / hook delivery are not claimed verified unless
+            explicitly run in an authorized test environment with `/hooks` trust approved by the user.
+
+      - name: Print version matrix note
+        run: |
+          echo "Record Go, git, tmux, Neovim and real Claude/Codex versions in release checklist if tested live."

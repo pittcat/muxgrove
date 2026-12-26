@@ -1,134 +1,179 @@
-# worktree-tmux.nvim
+# MuxGrove 工作区管理器
 
-Git Worktree + Tmux 窗口自动化管理 Neovim 插件。
+[English](README.md)
 
-在 Neovim 中创建 Git Worktree 时，自动在专用 tmux 会话中创建对应的 tmux 窗口，实现统一管理。
+MuxGrove 把本机 Git Worktree、对应的 tmux Session、编辑器窗口和 Agent 对话放进同一份可搜索列表。
+一棵工作树在同一 tmux socket 上至多对应一个受管 Session。你可以从任意项目找到任务、进入编辑器或
+Agent 对话、后台启动 Claude Code / Codex、筛选等待输入的 Agent 并直接聚焦，处理完再返回原位。
 
-## 功能特性
+仓库包含共用同一 Go 业务层的三个入口：
 
-- **一键创建**: 创建 worktree 时自动创建 tmux 窗口
-- **统一管理**: 所有 worktree 集中在专用的 `worktrees` 会话中
-- **快速跳转**: 通过 fzf-lua 模糊搜索快速跳转
-- **完整同步**: 自动同步所有文件（包括 .gitignore 内容）
-- **自动清理**: 删除 worktree 时自动删除对应的 tmux 窗口
+- **CLI** `muxgrove`：稳定的 JSON v1 机器输出。
+- **TUI / tmux Popup**：Bubble Tea 管理器（`muxgrove pick` / tmux `display-popup`）。
+- **Neovim 插件**：`plugin/muxgrove.lua` 与 `lua/muxgrove/`，`vim.system` 参数数组异步调用、
+  默认内置 `vim.ui.select`（可选 Snacks / fzf-lua）、跨工作树 RPC 定位文件、只读 Diff、纯缓存状态栏。
 
-## 安装
+MuxGrove **不依赖 workmux**。旧 `worktree-tmux` 插件文件、Rockspec 与 `:Worktree*` 命令已按计划移除
+（见文末“破坏性变更与回滚”）。
 
-### lazy.nvim
+## 核心保证
 
-```lua
-{
-  "pittcat/worktree-tmux.nvim",
-  dependencies = {
-    "nvim-lua/plenary.nvim",   -- 必选: 异步执行
-    "MunifTanjim/nui.nvim",    -- 必选: UI 组件
-    "ibhagwan/fzf-lua",        -- 可选: 模糊搜索
-    "folke/snacks.nvim",       -- 可选: 通知系统
-  },
-  config = function()
-    require("worktree-tmux").setup({
-      -- 配置选项
-    })
-  end,
-  keys = {
-    { "<leader>wc", "<cmd>WorktreeCreate<cr>", desc = "创建 Worktree" },
-    { "<leader>wj", "<cmd>WorktreeJump<cr>", desc = "跳转到 Worktree" },
-    { "<leader>wd", "<cmd>WorktreeDelete<cr>", desc = "删除 Worktree" },
-    { "<leader>ws", "<cmd>WorktreeSync<cr>", desc = "同步 Worktrees" },
-    { "<leader>wl", "<cmd>WorktreeList<cr>", desc = "列出 Worktrees" },
-  },
-}
+- **显式 tmux socket**：优先级为显式 `--socket` → 调用端 `TMUX` 中的 socket → 用户私有 socket
+  （状态目录下 `muxgrove.sock`）。所有 tmux 调用都带 `-S <socket>` 并清除子进程 `TMUX`、`TMUX_TMPDIR`。
+  目标定位只用 `$session_id`、`@window_id`、`%pane_id` 以及 Session/Pane 用户选项
+  （`@muxgrove_workspace`、`@muxgrove_generation`、`@muxgrove_path`），不靠名称或索引。
+- **稳定身份**：项目身份取 Git `--git-common-dir` 规范路径，SQLite 分配持久 ID；工作树管理目录与
+  路径交叉校验移动后的记录。分支改名、窗口改名不会打断绑定。
+- **客户端隔离与返回**：前台 `open` 只切换发起方 tmux 客户端（`switch-client -c`）；`--background`
+  不切换任何客户端。`last` 恢复原 Pane，原 Pane 不在时依次退到窗口、Session；只在切换成功后写历史。
+- **崩溃安全与对话连续性**：任务正文绝不写入 SQLite、日志或持久模板。投递按工作树/socket/角色和运行
+  代次记录；中断后结果不确定的任务标为 `unknown` / 待核实，禁止自动重放。重开区分复用存活进程、按
+  精确会话 ID 恢复和新开对话；缺失 ID 时绝不静默回退 `--continue`。
+
+## 依赖与安装
+
+- 构建：Go 1.27+（运行二进制为纯 Go，CGO 无关）。
+- 运行：git ≥ 2.31、tmux ≥ 3.3；Neovim ≥ 0.10（使用 Neovim 插件时）。
+- 可选：`claude`、`codex` 可执行文件。**普通浏览、创建、切换工作流无需登录 Agent。**
+
+```bash
+go build -o ~/.local/bin/muxgrove ./cmd/muxgrove
+# 发行包交叉构建（纯 Go 无 CGO）：
+CGO_ENABLED=0 go build -ldflags "-X muxgrove/internal/app.Version=v0.1.0" -o muxgrove ./cmd/muxgrove
 ```
 
-## 命令说明
-
-| 命令 | 描述 |
-|------|------|
-| `:WorktreeCreate [分支] [基准]` | 创建 worktree 并打开 tmux 窗口 |
-| `:WorktreeJump` | 使用 fzf-lua 选择并跳转到 worktree |
-| `:WorktreeDelete [路径]` | 删除 worktree 及对应的 tmux 窗口 |
-| `:WorktreeSync` | 同步 worktree 和窗口状态 |
-| `:WorktreeList` | 列出所有 worktree |
-
-## 配置选项
+Neovim 插件将发行包根目录（或仓库根目录）加入 `runtimepath` 即可：
 
 ```lua
-require("worktree-tmux").setup({
-  -- Tmux 会话名称
-  session_name = "worktrees",
-
-  -- Worktree 基础目录
-  worktree_base_dir = "~/worktrees",
-
-  -- 窗口启动命令 (nil = 空 shell)
-  window_command = nil,
-
-  -- 窗口名称模板
-  window_name_template = "wt-{repo}-{branch}",
-
-  -- 是否同步 .gitignore 文件
-  sync_ignored_files = true,
-
-  -- 重复窗口处理: "ask" | "overwrite" | "skip"
-  on_duplicate_window = "ask",
-
-  -- 是否异步执行（在后台运行，不阻塞 Neovim）
-  async = true,
-
-  -- UI 配置
-  ui = {
-    input = {
-      border = "rounded",
-      width = 60,
-    },
-    confirm = {
-      border = "rounded",
-      width = 40,
-    },
-  },
-
-  -- fzf-lua 配置
-  fzf_opts = {
-    prompt = "Worktree 跳转> ",
-    winopts = {
-      height = 0.4,
-      width = 0.6,
-    },
-  },
-
-  -- 日志配置
-  log = {
-    level = "info",  -- trace, debug, info, warn, error
-    use_console = false,
-    use_file = true,
-  },
+require("muxgrove").setup({
+  binary = "muxgrove",
+  -- socket = nil, socket 省略时按上述规则解析
+  -- state_dir = nil, 默认 $XDG_DATA_HOME/muxgrove 或 ~/.local/share/muxgrove
 })
 ```
 
-## 健康检查
+`:checkhealth muxgrove` 可检查二进制缺失、协议版本不符以及 tmux/git 依赖并给出修复提示。
 
-```vim
-:checkhealth worktree-tmux
+Shell 补全由 CLI 生成，支持 bash、zsh、fish：
+
+```bash
+muxgrove completion bash > ~/.local/share/bash-completion/completions/muxgrove
+muxgrove completion zsh  > ~/.zsh/completions/_muxgrove
+muxgrove completion fish > ~/.config/fish/completions/muxgrove.fish
 ```
 
-## 依赖说明
+## 快速上手
 
-### 必选依赖
+```bash
+muxgrove project add ~/src/orgA/api --json
+muxgrove project scan ~/src --depth 3 --json
+muxgrove list --json
+muxgrove list --global --json
+muxgrove agent waiting --all-sockets --json
 
-- [plenary.nvim](https://github.com/nvim-lua/plenary.nvim) - 异步执行
-- [nui.nvim](https://github.com/MunifTanjim/nui.nvim) - UI 组件
+muxgrove new feat/auth --start main --template claude --task "实现登录鉴权" --task-role claude --background --json
+muxgrove new --checkout existing-branch --background --json
+muxgrove open <workspace-id> --json
+muxgrove open <workspace-id> --background --json
+muxgrove last --json
 
-### 可选依赖
+# 两步确认停止与移除（保留代码、对话索引与分支）
+muxgrove stop <workspace-id> --json
+muxgrove stop <workspace-id> --confirm <token> --json
+muxgrove remove <workspace-id> --json
+muxgrove remove <workspace-id> --confirm <token> --json
+```
 
-- [fzf-lua](https://github.com/ibhagwan/fzf-lua) - 模糊搜索（推荐）
-- [snacks.nvim](https://github.com/folke/snacks.nvim) - 通知系统
+### JSON v1 与退出码
 
-### 系统依赖
+`--json` 模式 stdout 只含一个 JSON 文档：`version`（1）、`command`、`ok`、`result`、`warnings`，失败时
+附 `error`（`code`、`message`、`phase`、`details`）、`phase`、`actions`；日志与错误摘要走 stderr。
+机器模式绝不读取交互确认输入。
 
-- `tmux` - Tmux 终端复用器
-- `git` - Git 版本控制
-- `rsync` - 文件同步（用于同步 .gitignore 文件）
+退出码：`0` 成功、`2` 输入无效、`3` 冲突 / 需确认 / 需信任、`4` 依赖缺失、`5` 部分成功、`1` 内部错误。
 
-## 开源协议
+### 停止与移除保护（KTD8、AE4）
 
-MIT
+- 主工作树、锁定工作树、含已跟踪改动/未跟踪文件/忽略文件的工作树一律阻止移除。
+- 同一工作树若在**其他 socket** 上仍有活动会话或不可核实绑定，移除预检列出对应环境标识并阻止。
+- 确认凭据短期（60 秒）且单次有效；预检后任何文件变化（包括忽略目录内新写文件）都会使凭据失效并拒绝。
+- 受信任的 `pre_remove` Hook 运行后再次检查状态；Git 移除使用普通 `git worktree remove`，绝不带 `--force`。
+  Git 拒绝时保留记录与目录。对已失联 socket 可用 `unbind --socket <s>` 手动解绑本地记录，不对远端发指令。
+
+## TUI 与 tmux Popup
+
+`muxgrove pick`（或 `muxgrove popup`）按键：`enter` 前台打开、`b` 后台打开、`n` 新建表单、`s` 停止、
+`d` 移除（影响预览弹窗，`y` 确认 / `esc` 取消）、`w` 等待过滤、`p` 收藏、`r` 刷新、`tab` 当前项目/全局范围、
+`/` 搜索（项目别名/分组/分支/路径多词 AND 过滤）、`g` 登记当前仓库、`q`/`esc` 退出。
+
+刷新期间保留按 ID 选中的项；若刷新后目标消失，禁止把旧动作作用于下一行，必须移动光标重新选择。
+
+在 tmux 中配置弹窗（详见 [`integrations/tmux/muxgrove.conf`](integrations/tmux/muxgrove.conf)）：
+
+```tmux
+bind-key g display-popup -E -d "#{pane_current_path}" -w 90% -h 85% \
+  "muxgrove --socket '#{socket_path}' pick --client '#{client_name}'"
+```
+
+## 模板与信任授权
+
+内置模板：`minimal`、`claude`、`codex`、`multi-agent`（见 [`templates/`](templates/)）。
+优先级：内置 < 用户 TOML（`$XDG_CONFIG_HOME/muxgrove/config.toml`）< 项目 `.muxgrove.toml` < 显式选择；
+命名模板整份覆盖。完整字段说明见 [doc/muxgrove.txt](doc/muxgrove.txt)。
+
+项目 `.muxgrove.toml` 默认不可信。预览纯解析无副作用，确认内容后再按摘要授权；文件变更后需重新授权：
+
+```bash
+muxgrove template preview --template flow --project <project-id> --json
+muxgrove template trust --project <project-id> --json
+```
+
+初始化清单（复制、软链接、环境变量、创建后 Hook）独立于布局，重开只恢复/补齐布局，已完成初始化不重跑；
+复制绝不覆盖已有文件，拒绝越界目录和软链接逃逸。生命周期 Hook 提供 `pre_stop`、`pre_remove`。
+
+## Agent Hooks 与对话恢复
+
+仅保存白名单事件字段（`session_id`、`hook_event_name`、`turn_id`、`source`、`agent_id` 等），绝不保存
+`prompt`、`message`、`last_assistant_message` 等正文。子 Agent 事件与主任务状态隔离，绝不覆盖主任务等待状态
+或会话 ID。事件按 socket、工作树、运行代次、角色与 Provider 匹配当前绑定，重复去重、旧时间戳忽略、同刻歧义
+标 `unknown`；进程退出显示 `stopped`，无 Hook 或过期数据显示 `unknown`。
+
+接入说明（可审阅、可撤销，绝不自动改写 dotfiles）见
+[`integrations/agents/README.md`](integrations/agents/README.md)。Codex 需在 `/hooks` 中审阅并信任 Hook 哈希。
+
+恢复：`muxgrove agent resume-options --workspace <id>` 查看**当前 socket** 的恢复选项；
+`muxgrove agent resume --workspace <id> --role <r> --mode exact|new`。存活进程直接复用不重启；精确恢复失败
+（如对话已删除）给出 `new` 选项且不传递旧任务。
+
+## Neovim 插件要点
+
+- 命令：`:MuxGrove`、`:MuxGroveGlobal`、`:MuxGroveNew`、`:MuxGroveLast`、`:MuxGroveActions`、
+  `:MuxGroveWaiting`、`:MuxGroveDiff <id>`、`:MuxGroveStop <id>`、`:MuxGroveRemove <id>`。
+- 无第三方插件时内置选择器即可创建、跳转、取消删除；旧请求晚返回不会覆盖新列表。
+- `edit_in_worktree` 只连接受管且绑定匹配的 pane 上登记的本地 Neovim RPC；目标文件缺失或软链接越界时不新建
+  文件（环境仍会正常打开）；目标文件较短时行号自动限制到末行；源缓冲区未保存内容完全不变。Diff 使用只读
+  `nofile` 缓冲区。
+- 状态栏 `require("muxgrove.status").line()` 只读内存缓存，重绘不产生子进程；同一等待事件只通知一次。
+
+## 实测版本与未覆盖项
+
+自动化测试均在临时隔离 tmux socket、独立 `HOME`/`XDG` 和替身 Agent 二进制/脱敏事件样本下执行，覆盖双
+socket、双 PTY 客户端、双 Neovim 实例 RPC、AE1–AE4 及并发与崩溃恢复。
+
+开发机实测环境（macOS arm64）：Go `1.27.5`、git `2.50.1`、tmux `3.6a`、Neovim `0.13.0`、Claude Code
+`2.1.358`（只读 `--help` 核对 `--resume` 参数）、Codex CLI `0.180.0`（只读 `--help` 核对
+`codex resume [SESSION_ID]` 与官方 `hooks.json` 文档字段）。
+
+**未宣称已实机通过验收的部分**：真实账号凭据下交互式模型往返、真实 Agent 进程触发 Hook 的端到端推送和真实
+对话恢复未在 CI 自动执行（需用户授权的专用空仓库测试环境，且不自动绕过 Codex `/hooks` 信任）。发布前若需
+宣称实机能力，请按 `integrations/agents/README.md` 在授权环境下核对并记录结果。绝不把模拟事件结果写成实机验证。
+
+## 破坏性变更与回滚
+
+- 全新二进制名（`muxgrove`）、Lua 命名空间、子命令、SQLite 结构与“一工作树一 Session”模型，不提供旧接口迁移层。
+- 已移除 `plugin/worktree-tmux.lua`、`lua/worktree-tmux/`、`spec/worktree-tmux/`、`doc/worktree-tmux.txt`
+  和 `worktree-tmux.nvim-scm-1.rockspec` 及 `:Worktree*` 命令。已有非受管 tmux Session 不被接管也不被关闭。
+- **回滚**：停用 MuxGrove 命令，移除用户自行启用的 tmux 绑定和 Claude/Codex Hook 配置，将插件恢复到切入前的版本
+  （如提交 `850da22` 或更早标签）。MuxGrove 的 SQLite 数据库和 Git 工作树会保留，不会被自动删除。
+
+R13（显式合并、清理候选、按工作树分配端口）属于 P2 后续工作，不在本次交付范围。

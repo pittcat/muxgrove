@@ -13,7 +13,7 @@ import (
 	"muxgrove/internal/tmux"
 )
 
-const Version = "0.1.0"
+var Version = "0.1.0"
 
 type Capability struct {
 	Available bool   `json:"available"`

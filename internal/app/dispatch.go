@@ -212,6 +212,12 @@ func ExecuteWithHandlers(ctx context.Context, argv []string, stdin io.Reader, st
 		}
 	} else if command == "hook" || (command == "agent" && len(inv.Args) > 0 && inv.Args[0] == "hook") {
 		fmt.Fprintln(stdout, "{}")
+	} else if command == "completion" {
+		if s, ok := res.(string); ok {
+			fmt.Fprint(stdout, s)
+		} else {
+			cli.WriteHuman(stdout, env)
+		}
 	} else {
 		cli.WriteHuman(stdout, env)
 	}
@@ -238,6 +244,7 @@ func DefaultHandlers() map[string]HandlerFunc {
 	registerEditorHandlers(m)
 	m["pick"] = handlePickCmd
 	m["popup"] = handlePickCmd
+	m["completion"] = handleCompletionCmd
 	return m
 }
 

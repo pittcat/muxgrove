@@ -152,7 +152,6 @@ function M.diff_with_worktree(opts, cb)
         end
         -- Save no user buffer; read target file content into a new nofile read-only scratch buffer
         -- on one diff side, and a read-only snapshot of current buffer content on the other side.
-        local orig_win = vim.api.nvim_get_current_win()
         local orig_lines = vim.api.nvim_buf_get_lines(cur_buf, 0, -1, false)
         local target_lines = vim.fn.readfile(res.target_path)
         -- Split safely on lines (readfile strips newlines already).
@@ -180,7 +179,6 @@ function M.diff_with_worktree(opts, cb)
         vim.api.nvim_win_set_buf(w2, scratch2)
         vim.cmd("diffthis")
         vim.cmd("diffupdate")
-        _ = orig_win
         cb(nil, { diff_opened = true, target_path = res.target_path, buffers = { scratch1, scratch2 } })
     end, {})
 end

@@ -42,9 +42,6 @@ function M.diagnose(opts)
     if not (caps.tmux and caps.tmux.available) then
         issue("tmux binary is not available", "Install tmux >= 3.3; session navigation is unavailable without tmux.")
     end
-    if report.degraded then
-        -- Keep ok=true for missing optional providers; degraded with git/tmux present is still usable.
-    end
 
     return {
         ok = ok and #issues == 0,

@@ -4,8 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"regexp"
+	"strings"
 	"testing"
 
 	"muxgrove/internal/cli"
@@ -43,9 +43,9 @@ func TestPlenaryClientSpecRunsClean(t *testing.T) {
 		t.Skip("nvim not found in PATH")
 	}
 	nvimBin := findRealNvim(t)
-	cmd := exec.Command(nvimBin, "--headless", "-u", filepath.Join(repoRoot, "spec/muxgrove_minimal_init.lua"),
+	cmd := exec.Command(nvimBin, "--headless", "-u", filepath.Join(repoRoot, "spec/minimal_init.lua"),
 		"--noplugin", "-i", "NONE", "-c", "runtime! plugin/plenary.vim",
-		"-c", "PlenaryBustedDirectory spec/muxgrove { minimal_init = '"+filepath.Join(repoRoot, "spec/muxgrove_minimal_init.lua")+"' }")
+		"-c", "PlenaryBustedDirectory spec/muxgrove { minimal_init = '"+filepath.Join(repoRoot, "spec/minimal_init.lua")+"' }")
 	cmd.Dir = repoRoot
 	out, err := cmd.CombinedOutput()
 	text := regexp.MustCompile(`\[[0-9;]*m`).ReplaceAllString(string(out), "")
