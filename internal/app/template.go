@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"muxgrove/internal/cli"
 	"muxgrove/internal/store"
@@ -16,8 +17,8 @@ import (
 
 func envFromList(env []string, key string) string {
 	for _, kv := range env {
-		if len(kv) > len(key) && kv[:len(key)] == key+"=" {
-			return kv[len(key)+1:]
+		if v, ok := strings.CutPrefix(kv, key+"="); ok {
+			return v
 		}
 	}
 	return ""

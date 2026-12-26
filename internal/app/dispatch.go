@@ -230,6 +230,7 @@ func DefaultHandlers() map[string]HandlerFunc {
 	registerOpenHandlers(m)
 	registerCreateHandlers(m)
 	registerTemplateHandlers(m)
+	registerLifecycleHandlers(m)
 	return m
 }
 

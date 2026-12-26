@@ -42,3 +42,11 @@ func (s *Store) SetWorkspaceTemplate(ctx context.Context, wsID, tmpl string) err
 }
 
 var _ = time.Now
+
+func (s *Store) DeleteWorkspace(ctx context.Context, wsID string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM bindings WHERE workspace_id = ?`, wsID); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM workspaces WHERE workspace_id = ?`, wsID)
+	return err
+}

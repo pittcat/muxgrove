@@ -1,0 +1,473 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"muxgrove/internal/cli"
+	"muxgrove/internal/git"
+	"muxgrove/internal/store"
+	"muxgrove/internal/template"
+	"muxgrove/internal/tmux"
+)
+
+type EnvImpact struct {
+	Socket      string   `json:"socket"`
+	WorkspaceID string   `json:"workspace_id"`
+	SessionID   string   `json:"session_id"`
+	SessionName string   `json:"session_name,omitempty"`
+	State       string   `json:"state"` // running, stale, unreachable, conflict
+	Clients     []string `json:"clients"`
+	PaneCount   int      `json:"pane_count"`
+	Note        string   `json:"note,omitempty"`
+}
+
+type PreflightResult struct {
+	Kind                string            `json:"kind"` // stop or remove
+	WorkspaceID         string            `json:"workspace_id"`
+	ProjectID           string            `json:"project_id"`
+	Path                string            `json:"path"`
+	Branch              string            `json:"branch"`
+	IsMain              bool              `json:"is_main"`
+	Locked              bool              `json:"locked"`
+	Blocked             bool              `json:"blocked"`
+	Reasons             []string          `json:"reasons"`
+	Status              git.WorktreeStatus `json:"git_status"`
+	Environments        []EnvImpact       `json:"environments"`
+	TargetEnvironment   *EnvImpact        `json:"target_environment,omitempty"` // on current socket for stop
+	ConfirmToken        string            `json:"confirm_token,omitempty"`
+	TokenExpiresAt      int64             `json:"token_expires_at,omitempty"`
+}
+
+type confirmRecord struct {
+	Token       string `json:"token"`
+	Kind        string `json:"kind"`
+	WorkspaceID string `json:"workspace_id"`
+	Digest      string `json:"digest"`
+	CreatedAt   int64  `json:"created_at"`
+	ExpiresAt   int64  `json:"expires_at"`
+}
+
+func computePreflightDigest(p *PreflightResult) string {
+	// Digest excludes token and reasons order differences; hashes git status + identity + env binding states.
+	h := sha256Hex(fmt.Sprintf("%s|%s|%s|%s|%s|%t", p.WorkspaceID, p.Path, p.Branch, p.Status.Digest, p.Kind, p.Blocked))
+	for _, e := range p.Environments {
+		h = sha256Hex(h + fmt.Sprintf("|%s|%s|%s|%s", e.Socket, e.SessionID, e.State, e.WorkspaceID))
+	}
+	return h
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Service) buildPreflight(ctx context.Context, st *store.Store, g *git.Git, cctx *cli.Context, ws *store.Workspace, kind string) (*PreflightResult, error) {
+	p := &PreflightResult{
+		Kind: kind, WorkspaceID: ws.WorkspaceID, ProjectID: ws.ProjectID,
+		Path: ws.Path, Branch: ws.Branch, IsMain: ws.IsMain, Locked: ws.Locked,
+		Reasons: []string{}, Environments: []EnvImpact{},
+	}
+	if kind == "remove" && ws.IsMain {
+		p.Reasons = append(p.Reasons, "main worktree cannot be removed")
+	}
+	if kind == "remove" && ws.Locked {
+		p.Reasons = append(p.Reasons, "worktree is locked")
+	}
+	// Check actual filesystem existence before git status.
+	if isMissingDir(ws.Path) {
+		return nil, cli.NewError(cli.CodeNotFound, "worktree path missing on disk: "+ws.Path, cli.ExitInvalid)
+	}
+	gs, err := g.StatusSnapshot(ctx, ws.Path)
+	if err != nil {
+		return nil, cli.NewError(cli.CodeConflict, "cannot read git status safely: "+err.Error(), cli.ExitConflict)
+	}
+	p.Status = gs
+	if kind == "remove" {
+		if gs.TrackedCount > 0 {
+			p.Reasons = append(p.Reasons, fmt.Sprintf("has %d tracked modifications", gs.TrackedCount))
+		}
+		if gs.UntrackedCount > 0 {
+			p.Reasons = append(p.Reasons, fmt.Sprintf("has %d untracked files", gs.UntrackedCount))
+		}
+		if gs.IgnoredCount > 0 {
+			p.Reasons = append(p.Reasons, fmt.Sprintf("has %d ignored files/directories", gs.IgnoredCount))
+		}
+	}
+
+	// Check all DB bindings across sockets for cross-server safety.
+	bindings, err := st.ListBindings(ctx, ws.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	sessCache := map[string][]tmux.SessionInfo{}
+	sessCacheOK := map[string]bool{}
+	for _, b := range bindings {
+		if b.Status != "active" {
+			continue
+		}
+		imp := EnvImpact{Socket: b.Socket, WorkspaceID: ws.WorkspaceID, SessionID: b.SessionID, SessionName: b.SessionName}
+		tc := tmux.NewClient(b.Socket, cctx.Env)
+		sessions, cached := sessCache[b.Socket]
+		if !cached {
+			if sList, err := tmux.ListManagedSessions(ctx, tc); err == nil {
+				sessions = sList
+				sessCache[b.Socket] = sList
+				sessCacheOK[b.Socket] = true
+			} else {
+				sessCacheOK[b.Socket] = false
+			}
+		}
+		if !sessCacheOK[b.Socket] {
+			imp.State = "unreachable"
+			imp.Note = "cannot verify tmux server on this socket"
+			p.Environments = append(p.Environments, imp)
+			continue
+		}
+		live, conflict, reason := VerifyBinding(ctx, tc, &b, ws, sessions)
+		switch {
+		case conflict:
+			imp.State = "conflict"
+			imp.Note = reason
+			p.Environments = append(p.Environments, imp)
+		case !live:
+			// Binding exists in DB but session not running on socket (server restarted / session killed externally).
+			imp.State = "stale"
+			imp.Note = reason
+			p.Environments = append(p.Environments, imp)
+		default:
+			imp.State = "running"
+			imp.Clients = attachedClientsForSession(ctx, tc, b.SessionID)
+			panes, _ := tmux.ListPanes(ctx, tc, b.SessionID)
+			imp.PaneCount = len(panes)
+			p.Environments = append(p.Environments, imp)
+			if b.Socket == cctx.Socket {
+				p.TargetEnvironment = &imp
+			}
+		}
+	}
+
+	if kind == "stop" {
+		if p.TargetEnvironment == nil {
+			p.Blocked = true
+			p.Reasons = append(p.Reasons, "workspace is not running on target socket")
+		}
+	} else {
+		// remove blocks on running environments, unreachable/uncertain environments, conflict.
+		// Stale bindings where session is verified absent can be cleaned on explicit unbind or ignored safely.
+		runningCount := 0
+		uncertainCount := 0
+		for _, e := range p.Environments {
+			if e.State == "running" {
+				runningCount++
+			} else if e.State == "unreachable" || e.State == "conflict" {
+				uncertainCount++
+			}
+		}
+		if runningCount > 0 {
+			p.Blocked = true
+			p.Reasons = append(p.Reasons, fmt.Sprintf("%d environment(s) still running on sockets; stop them before remove", runningCount))
+		}
+		if uncertainCount > 0 {
+			p.Blocked = true
+			p.Reasons = append(p.Reasons, fmt.Sprintf("%d environment binding(s) cannot be verified on their sockets; unbind manually after review", uncertainCount))
+		}
+	}
+	p.Blocked = len(p.Reasons) > 0
+	return p, nil
+}
+
+func attachedClientsForSession(ctx context.Context, tc *tmux.Client, sessionID string) []string {
+	out, err := tc.RunChecked(ctx, "list-clients", "-F", "#{session_id}\t#{client_name}")
+	if err != nil {
+		return []string{}
+	}
+	res := []string{}
+	for _, line := range strings.Split(out, "\n") {
+		parts := strings.Split(line, "\t")
+		if len(parts) == 2 && parts[0] == sessionID {
+			res = append(res, parts[1])
+		}
+	}
+	return res
+}
+
+func saveConfirmToken(ctx context.Context, st *store.Store, p *PreflightResult) error {
+	token := uuid.NewString()
+	dig := computePreflightDigest(p)
+	rec := confirmRecord{
+		Token: token, Kind: p.Kind, WorkspaceID: p.WorkspaceID, Digest: dig,
+		CreatedAt: time.Now().UnixMilli(), ExpiresAt: time.Now().Add(60 * time.Second).UnixMilli(),
+	}
+	raw, _ := json.Marshal(rec)
+	if err := st.SetPreference(ctx, "confirm:"+token, string(raw)); err != nil {
+		return err
+	}
+	p.ConfirmToken = token
+	p.TokenExpiresAt = rec.ExpiresAt
+	return nil
+}
+
+func verifyConfirmToken(ctx context.Context, st *store.Store, token, kind, wsID, wantDigest string) (string, error) {
+	if token == "" {
+		return "missing --confirm token", nil
+	}
+	raw, ok, err := st.GetPreference(ctx, "confirm:"+token)
+	if err != nil || !ok {
+		return "confirm token unknown (already used or expired); run preflight again", nil
+	}
+	var rec confirmRecord
+	if json.Unmarshal([]byte(raw), &rec) != nil {
+		return "corrupt confirm token record", nil
+	}
+	// Single-use: delete immediately after reading so token cannot be replayed.
+	_ = st.DeletePreference(ctx, "confirm:"+token)
+	if rec.Kind != kind || rec.WorkspaceID != wsID {
+		return "confirm token does not match operation kind or workspace", nil
+	}
+	if time.Now().UnixMilli() > rec.ExpiresAt {
+		return "confirm token expired; run preflight again", nil
+	}
+	if rec.Digest != wantDigest {
+		return "state changed since confirmation was issued; review fresh preflight and confirm again", nil
+	}
+	return "", nil
+}
+
+func registerLifecycleHandlers(m map[string]HandlerFunc) {
+	m["stop"] = handleStop
+	m["remove"] = handleRemove
+	m["unbind"] = handleUnbind
+}
+
+func resolveConfirmArg(args []string) (confirm string, rest []string) {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--confirm" && i+1 < len(args) {
+			confirm = args[i+1]
+			i++
+		} else {
+			rest = append(rest, args[i])
+		}
+	}
+	return
+}
+
+func handleStop(ctx context.Context, inv *Invocation) (any, []string, error) {
+	confirm, rest := resolveConfirmArg(inv.Args)
+	st, err := inv.Service.OpenStore(inv.Ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer st.Close()
+	g := inv.Service.Git(inv.Ctx)
+	ref := ""
+	if len(rest) > 0 {
+		ref = rest[0]
+	}
+	ws, err := inv.Service.ResolveWorkspace(ctx, st, g, inv.Ctx, ref)
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := inv.Service.buildPreflight(ctx, st, g, inv.Ctx, ws, "stop")
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := saveConfirmToken(ctx, st, p); err != nil {
+		return nil, nil, err
+	}
+	if confirm == "" {
+		msg := "stop requires confirmation token"
+		if p.Blocked {
+			msg = "stop preflight blocked: " + strings.Join(p.Reasons, "; ")
+		}
+		return p, nil, &cli.AppError{
+			Code: cli.CodeConfirmationRequire, Exit: cli.ExitConflict,
+			Message: msg, Phase: "stop_preflight", Result: p,
+			Actions: []cli.Action{{Label: "Confirm stop", Action: "stop", Args: []string{"stop", ws.WorkspaceID, "--confirm", p.ConfirmToken}}},
+		}
+	}
+
+	// Verify token with fresh preflight (digest comparison).
+	pFresh, err := inv.Service.buildPreflight(ctx, st, g, inv.Ctx, ws, "stop")
+	if err != nil {
+		return nil, nil, err
+	}
+	if reason, _ := verifyConfirmToken(ctx, st, confirm, "stop", ws.WorkspaceID, computePreflightDigest(pFresh)); reason != "" {
+		_ = saveConfirmToken(ctx, st, pFresh)
+		return pFresh, nil, &cli.AppError{Code: cli.CodeConfirmationRequire, Exit: cli.ExitConflict, Phase: "stop_preflight", Message: reason, Result: pFresh}
+	}
+	if pFresh.Blocked || pFresh.TargetEnvironment == nil {
+		return pFresh, nil, cli.NewError(cli.CodeConflict, "stop preflight blocked: "+strings.Join(pFresh.Reasons, "; "), cli.ExitConflict)
+	}
+
+	// Run trusted pre_stop hooks before killing session.
+	tmplRes, _ := inv.Service.resolveTemplateForWorkspace(ctx, inv.Ctx, st, ws, "")
+	if tmplRes != nil && tmplRes.Trusted && len(tmplRes.PreStopHooks) > 0 {
+		if herr := template.RunHooks(ctx, tmplRes.PreStopHooks, ws.Path, inv.Ctx.Env, tmplRes.Env, map[string]string{
+			"MUXGROVE_WORKTREE_PATH": ws.Path, "MUXGROVE_WORKSPACE_ID": ws.WorkspaceID,
+		}); herr != nil {
+			return pFresh, nil, &cli.AppError{Code: cli.CodeConflict, Exit: cli.ExitConflict, Phase: "pre_stop_hook", Message: "pre_stop hook failed; session preserved: " + herr.Error(), Result: pFresh}
+		}
+	}
+
+	// Re-verify binding right before killing (hook may have changed tmux).
+	tc := tmux.NewClient(inv.Ctx.Socket, inv.Ctx.Env)
+	binding, berr := st.GetBinding(ctx, ws.WorkspaceID, inv.Ctx.Socket)
+	if berr != nil || binding.Status != "active" {
+		return pFresh, nil, cli.NewError(cli.CodeConflict, "binding is no longer active on target socket; nothing stopped", cli.ExitConflict)
+	}
+	sessions, serr := tmux.ListManagedSessions(ctx, tc)
+	if serr != nil {
+		return pFresh, nil, serr
+	}
+	live, conflict, reason := VerifyBinding(ctx, tc, binding, ws, sessions)
+	if conflict || !live {
+		return pFresh, nil, cli.NewError(cli.CodeConflict, "refusing to kill session: binding verification failed ("+reason+")", cli.ExitConflict)
+	}
+	clientsBefore := attachedClientsForSession(ctx, tc, binding.SessionID)
+	panesBefore, _ := tmux.ListPanes(ctx, tc, binding.SessionID)
+	if _, err := tc.RunChecked(ctx, "kill-session", "-t", binding.SessionID); err != nil {
+		return pFresh, nil, cli.NewError(cli.CodeInternal, "kill-session failed: "+err.Error(), cli.ExitInternal)
+	}
+	_ = st.SetBindingStatus(ctx, ws.WorkspaceID, inv.Ctx.Socket, "stopped")
+
+	return map[string]any{
+		"stopped": true, "workspace_id": ws.WorkspaceID, "session_id": binding.SessionID,
+		"socket": inv.Ctx.Socket, "affected_clients": clientsBefore, "pane_count": len(panesBefore),
+		"worktree_preserved": true, "conversations_preserved": true,
+	}, nil, nil
+}
+
+func handleRemove(ctx context.Context, inv *Invocation) (any, []string, error) {
+	confirm, rest := resolveConfirmArg(inv.Args)
+	st, err := inv.Service.OpenStore(inv.Ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer st.Close()
+	g := inv.Service.Git(inv.Ctx)
+	ref := ""
+	if len(rest) > 0 {
+		ref = rest[0]
+	}
+	ws, err := inv.Service.ResolveWorkspace(ctx, st, g, inv.Ctx, ref)
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := inv.Service.buildPreflight(ctx, st, g, inv.Ctx, ws, "remove")
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := saveConfirmToken(ctx, st, p); err != nil {
+		return nil, nil, err
+	}
+
+	if confirm == "" {
+		return p, nil, &cli.AppError{
+			Code: cli.CodeConfirmationRequire, Exit: cli.ExitConflict,
+			Message: "remove requires preflight review and --confirm token (active environments must be stopped first)",
+			Phase:   "remove_preflight", Result: p,
+			Actions: []cli.Action{{Label: "Confirm remove (if unblocked)", Action: "remove", Args: []string{"remove", ws.WorkspaceID, "--confirm", p.ConfirmToken}}},
+		}
+	}
+
+	pFresh, err := inv.Service.buildPreflight(ctx, st, g, inv.Ctx, ws, "remove")
+	if err != nil {
+		return nil, nil, err
+	}
+	if reason, _ := verifyConfirmToken(ctx, st, confirm, "remove", ws.WorkspaceID, computePreflightDigest(pFresh)); reason != "" {
+		_ = saveConfirmToken(ctx, st, pFresh)
+		return pFresh, nil, &cli.AppError{Code: cli.CodeConfirmationRequire, Exit: cli.ExitConflict, Phase: "remove_preflight", Message: reason, Result: pFresh}
+	}
+	if pFresh.Blocked {
+		_ = saveConfirmToken(ctx, st, pFresh)
+		return pFresh, nil, &cli.AppError{Code: cli.CodeConflict, Exit: cli.ExitConflict, Phase: "remove_preflight", Message: "remove blocked by preflight: " + strings.Join(pFresh.Reasons, "; "), Result: pFresh}
+	}
+
+	// Verify worktree git identity before removal.
+	gitDir, err := g.VerifyGitDir(ctx, ws.Path)
+	if err != nil || (ws.GitDir != "" && gitDir != ws.GitDir) {
+		return pFresh, nil, cli.NewError(cli.CodeConflict, "worktree git identity changed or unverifiable; refusing removal", cli.ExitConflict)
+	}
+
+	// Run trusted pre_remove hooks, then re-check state (hooks can create files).
+	tmplRes, _ := inv.Service.resolveTemplateForWorkspace(ctx, inv.Ctx, st, ws, "")
+	if tmplRes != nil && tmplRes.Trusted && len(tmplRes.PreRemoveHooks) > 0 {
+		if herr := template.RunHooks(ctx, tmplRes.PreRemoveHooks, ws.Path, inv.Ctx.Env, tmplRes.Env, map[string]string{
+			"MUXGROVE_WORKTREE_PATH": ws.Path, "MUXGROVE_WORKSPACE_ID": ws.WorkspaceID,
+		}); herr != nil {
+			return pFresh, nil, &cli.AppError{Code: cli.CodeConflict, Exit: cli.ExitConflict, Phase: "pre_remove_hook", Message: "pre_remove hook failed; worktree preserved: " + herr.Error(), Result: pFresh}
+		}
+	}
+	pAfterHook, err := inv.Service.buildPreflight(ctx, st, g, inv.Ctx, ws, "remove")
+	if err != nil {
+		return nil, nil, err
+	}
+	if pAfterHook.Blocked {
+		_ = saveConfirmToken(ctx, st, pAfterHook)
+		return pAfterHook, nil, &cli.AppError{Code: cli.CodeConflict, Exit: cli.ExitConflict, Phase: "pre_remove_recheck", Message: "worktree state changed during pre_remove hook: " + strings.Join(pAfterHook.Reasons, "; "), Result: pAfterHook}
+	}
+
+	p2, _ := st.GetProject(ctx, ws.ProjectID)
+	repoDir := ws.Path
+	if p2 != nil {
+		repoDir = p2.CommonDir
+	}
+	branch := ws.Branch
+	wsID := ws.WorkspaceID
+	pathRemoved := ws.Path
+	if err := g.RemoveWorktree(ctx, repoDir, pathRemoved); err != nil {
+		// Git refused -> keep workspace record and path untouched.
+		return pAfterHook, nil, &cli.AppError{Code: cli.CodeConflict, Exit: cli.ExitConflict, Phase: "git_remove", Message: err.Error(), Result: pAfterHook}
+	}
+	if err := st.DeleteWorkspace(ctx, wsID); err != nil {
+		// Path already removed by git; report partial rather than hiding.
+		return map[string]any{"removed": true, "path": pathRemoved}, nil, &cli.AppError{Code: cli.CodePartial, Exit: cli.ExitPartial, Partial: true, Phase: "db_cleanup", Message: "worktree removed in git but DB cleanup failed: " + err.Error()}
+	}
+	return map[string]any{
+		"removed": true, "workspace_id": wsID, "path": pathRemoved,
+		"branch": branch, "branch_preserved": true,
+	}, nil, nil
+}
+
+func handleUnbind(ctx context.Context, inv *Invocation) (any, []string, error) {
+	sock := inv.Ctx.Socket
+	var ref string
+	for i := 0; i < len(inv.Args); i++ {
+		switch inv.Args[i] {
+		case "--socket":
+			if i+1 < len(inv.Args) {
+				i++
+				sock = inv.Args[i]
+			}
+		default:
+			if ref == "" {
+				ref = inv.Args[i]
+			}
+		}
+	}
+	st, err := inv.Service.OpenStore(inv.Ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer st.Close()
+	ws, err := inv.Service.ResolveWorkspace(ctx, st, inv.Service.Git(inv.Ctx), inv.Ctx, ref)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Manual unbind never contacts or kills anything on the unbound socket; keeps conversations index.
+	if err := st.SetBindingStatus(ctx, ws.WorkspaceID, sock, "unbound"); err != nil {
+		return nil, nil, err
+	}
+	return map[string]any{
+		"unbound": true, "workspace_id": ws.WorkspaceID, "socket": sock,
+		"impact": "local binding record marked unbound; no commands sent to socket; conversations index preserved",
+	}, nil, nil
+}
