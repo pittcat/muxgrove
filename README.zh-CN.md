@@ -164,6 +164,7 @@ muxgrove remove <workspace-id> --close-windows --json   # 确认时联动关闭�
 - 确认凭据短期（60 秒）且单次有效；预检后任何文件变化（包括忽略目录内新写文件）都会使凭据失效并拒绝。
 - 受信任的 `pre_remove` Hook 运行后再次检查状态；Git 移除使用普通 `git worktree remove`，绝不带 `--force`。
   Git 拒绝时保留记录与目录。对已失联 socket 可用 `unbind --socket <s>` 手动解绑本地记录，不对远端发指令。
+- 角色窗格退出兜底：MuxGrove 创建的 editor 与 agent（`claude`/`codex`）窗格（含布局初始化、`open` 修复、`agent launch`、`agent resume`）统一运行在带 `trap ':' INT QUIT` 防 `C-c` 误杀的 shell 兜底包装内。无论 agent 以退出码 0、非 0（例如 Claude 信任页取消退出码 1）还是 `C-c` 退出，窗格都回到工作树目录下的登录 shell，绝不会变成 `Pane is dead` 死窗格或因子进程 0 退出被 `remain-on-exit=failed` 关窗。处于兜底 shell 时窗格选项 `@muxgrove_shell_fallback=1`（`ProcessAlive` 返回 false），此时再次 `open` 或 `agent launch` 会在原 pane ID 上就地支起 agent。注意 Claude Code 首次在 worktree 启动时信任目标显示主仓根目录（下方 `Opened from` 才是当前 worktree cwd），需手动下移到 `Yes, I trust this repository` 确认（默认高亮是 `No, exit`）。
 
 ## TUI 与 tmux Popup
 

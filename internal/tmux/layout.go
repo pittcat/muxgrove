@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"muxgrove/internal/template"
@@ -31,25 +32,38 @@ func paneCommandForClient(p template.ResolvedPane, c *Client) []string {
 			cmd[0] = full
 		}
 	}
-	if p.Role == "editor" {
-		cmd = editorShellFallbackCommand(cmd)
+	label := p.Role
+	if label == "" {
+		label = "process"
 	}
-	return cmd
+	return ShellFallbackCommand(cmd, label)
 }
 
 func shellQuoteArg(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
-func editorShellFallbackCommand(cmd []string) []string {
+// ShellFallbackCommand runs cmd and then execs a login shell on any exit code so the
+// tmux pane never becomes a dead pane (remain-on-exit=failed) or closes on exit 0.
+// Trapped INT/QUIT are reset to default in the executed child per POSIX while keeping
+// the wrapper shell alive to finish exec'ing the login shell.
+func ShellFallbackCommand(cmd []string, label string) []string {
 	if len(cmd) == 0 {
 		return cmd
+	}
+	if label == "" {
+		label = "process"
 	}
 	parts := make([]string, 0, len(cmd))
 	for _, a := range cmd {
 		parts = append(parts, shellQuoteArg(a))
 	}
-	script := strings.Join(parts, " ") + "\nrc=$?\nif [ \"$rc\" -ne 0 ]; then printf '\\n[muxgrove] editor exited with status %s\\n' \"$rc\" >&2; fi\nexec \"${SHELL:-/bin/sh}\" -l"
+	script := "trap ':' INT QUIT\n" +
+		strings.Join(parts, " ") +
+		"\nrc=$?\n" +
+		"command tmux set-option -p -t \"$TMUX_PANE\" @muxgrove_shell_fallback 1 >/dev/null 2>&1 || true\n" +
+		"if [ \"$rc\" -ne 0 ]; then printf '\\n[muxgrove] %s exited with status %s\\n' " + shellQuoteArg(label) + " \"$rc\" >&2; fi\n" +
+		"trap - INT QUIT\nexec \"${SHELL:-/bin/sh}\" -l"
 	return []string{"/bin/sh", "-c", script}
 }
 
@@ -231,14 +245,14 @@ func ApplyLayout(ctx context.Context, c *Client, sessionID string, res *template
 			if stInfo, statErr := os.Stat(p.CWD); statErr != nil || !stInfo.IsDir() {
 				return resultPanes, fmt.Errorf("pane %s cwd %s does not exist or is not a directory", p.Role, p.CWD)
 			}
-			if ep, ok := byRole[p.Role]; ok && !ep.Dead {
-				resultPanes[p.Role] = ep.ID
-				rolePaneID[p.Role] = ep.ID
-				roleWindow[p.Role] = ep.WindowID
-				continue
-			}
-			// Dead pane with this role -> respawn in place.
-			if ep, ok := byRole[p.Role]; ok && ep.Dead {
+			if ep, ok := byRole[p.Role]; ok {
+				if !ep.Dead && !ep.FallbackShell {
+					resultPanes[p.Role] = ep.ID
+					rolePaneID[p.Role] = ep.ID
+					roleWindow[p.Role] = ep.WindowID
+					continue
+				}
+				// Dead or exited-to-shell pane with this role -> respawn in place (same pane ID).
 				if err := c.respawnAndTag(ctx, p, ep.ID, ep.WindowID); err != nil {
 					return resultPanes, err
 				}
@@ -365,6 +379,7 @@ func ApplyWindowLayout(ctx context.Context, c *Client, windowID string, res *tem
 		if err := c.SetPaneRole(ctx, paneID, p.Role); err != nil {
 			return err
 		}
+		_, _ = c.runLayoutCmd(ctx, "set-option", "-p", "-t", paneID, "@muxgrove_shell_fallback", "0")
 		if p.Provider != "" {
 			_, _ = c.runLayoutCmd(ctx, "set-option", "-p", "-t", paneID, "@muxgrove_provider", p.Provider)
 		}
@@ -375,12 +390,13 @@ func ApplyWindowLayout(ctx context.Context, c *Client, windowID string, res *tem
 		if stInfo, statErr := os.Stat(p.CWD); statErr != nil || !stInfo.IsDir() {
 			return resultPanes, fmt.Errorf("pane %s cwd %s does not exist or is not a directory", p.Role, p.CWD)
 		}
-		if ep, ok := byRole[p.Role]; ok && !ep.Dead {
-			resultPanes[p.Role] = ep.ID
-			rolePaneID[p.Role] = ep.ID
-			continue
-		}
-		if ep, ok := byRole[p.Role]; ok && ep.Dead {
+		if ep, ok := byRole[p.Role]; ok {
+			if !ep.Dead && !ep.FallbackShell {
+				resultPanes[p.Role] = ep.ID
+				rolePaneID[p.Role] = ep.ID
+				continue
+			}
+			// Dead or exited-to-shell pane: respawn in place, keeping the pane ID.
 			if err := respawnWinPane(p, ep.ID); err != nil {
 				return resultPanes, err
 			}
@@ -478,6 +494,7 @@ func (c *Client) finishNewPane(ctx context.Context, p template.ResolvedPane, pan
 	if err := c.SetPaneRole(ctx, paneID, p.Role); err != nil {
 		return err
 	}
+	_, _ = c.runLayoutCmd(ctx, "set-option", "-p", "-t", paneID, "@muxgrove_shell_fallback", "0")
 	if p.Provider != "" {
 		_, _ = c.runLayoutCmd(ctx, "set-option", "-p", "-t", paneID, "@muxgrove_provider", p.Provider)
 	}
@@ -498,6 +515,7 @@ func (c *Client) respawnAndTag(ctx context.Context, p template.ResolvedPane, pan
 	if err := c.SetPaneRole(ctx, paneID, p.Role); err != nil {
 		return err
 	}
+	_, _ = c.runLayoutCmd(ctx, "set-option", "-p", "-t", paneID, "@muxgrove_shell_fallback", "0")
 	if p.Provider != "" {
 		_, _ = c.runLayoutCmd(ctx, "set-option", "-p", "-t", paneID, "@muxgrove_provider", p.Provider)
 	}
@@ -506,7 +524,7 @@ func (c *Client) respawnAndTag(ctx context.Context, p template.ResolvedPane, pan
 }
 
 func ListPanesInWindow(ctx context.Context, c *Client, windowID string) ([]PaneInfo, error) {
-	format := "#{pane_id}\t#{window_id}\t#{session_id}\t#{@muxgrove_role}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_dead}"
+	format := "#{pane_id}\t#{window_id}\t#{session_id}\t#{@muxgrove_role}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_dead}\t#{pane_pid}\t#{@muxgrove_shell_fallback}"
 	out, err := c.runLayoutCmd(ctx, "list-panes", "-t", windowID, "-F", format)
 	if err != nil {
 		return nil, err
@@ -516,8 +534,9 @@ func ListPanesInWindow(ctx context.Context, c *Client, windowID string) ([]PaneI
 		if line == "" {
 			continue
 		}
-		f := splitFields(line, 7)
-		res = append(res, PaneInfo{ID: f[0], WindowID: f[1], SessionID: f[2], Role: f[3], Command: f[4], CWD: f[5], Dead: f[6] == "1"})
+		f := splitFields(line, 9)
+		pid, _ := strconv.Atoi(strings.TrimSpace(f[7]))
+		res = append(res, PaneInfo{ID: f[0], WindowID: f[1], SessionID: f[2], Role: f[3], Command: f[4], CWD: f[5], Dead: f[6] == "1", PID: pid, FallbackShell: strings.TrimSpace(f[8]) == "1"})
 	}
 	return res, nil
 }

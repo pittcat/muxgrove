@@ -220,6 +220,14 @@ Exit codes: `0` success, `2` invalid input, `3` conflict / `confirmation_require
   `--force`.
 - Manual `unbind --socket <s>` detaches a lost/unreachable binding record locally
   without sending any tmux command to that socket and keeps conversations indexed.
+- Role pane exit fallback: editor and agent (`claude`/`codex`) panes started by
+  MuxGrove (layout creation, reopen repair, `agent launch`, `agent resume`) run
+  inside a shell fallback wrapper guarded against Ctrl+C (`trap ':' INT QUIT`).
+  Exiting the agent/editor with any exit code (or declining Claude's trust prompt,
+  which exits 1) drops the pane back to a login shell in the worktree instead of
+  leaving a `Pane is dead` pane or closing the pane on exit 0. While in that idle
+  shell `@muxgrove_shell_fallback` is `1`, so `ProcessAlive` is reported false and
+  `open` / `agent launch` restarts the agent in the same pane ID.
 
 ## TUI and tmux Popup
 

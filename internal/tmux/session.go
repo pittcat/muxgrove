@@ -3,6 +3,7 @@ package tmux
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -23,13 +24,15 @@ type SessionInfo struct {
 }
 
 type PaneInfo struct {
-	ID        string `json:"id"` // %N
-	WindowID  string `json:"window_id"`
-	SessionID string `json:"session_id"`
-	Role      string `json:"role"`
-	Command   string `json:"command"`
-	CWD       string `json:"cwd"`
-	Dead      bool   `json:"dead"`
+	ID            string `json:"id"` // %N
+	WindowID      string `json:"window_id"`
+	SessionID     string `json:"session_id"`
+	Role          string `json:"role"`
+	Command       string `json:"command"`
+	CWD           string `json:"cwd"`
+	Dead          bool   `json:"dead"`
+	PID           int    `json:"pid,omitempty"`
+	FallbackShell bool   `json:"fallback_shell,omitempty"`
 }
 
 func splitFields(line string, n int) []string {
@@ -78,7 +81,7 @@ func ListPanes(ctx context.Context, c *Client, sessionID string) ([]PaneInfo, er
 	if sessionID != "" {
 		args = []string{"list-panes", "-s", "-t", sessionID}
 	}
-	format := "#{pane_id}\t#{window_id}\t#{session_id}\t#{@muxgrove_role}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_dead}"
+	format := "#{pane_id}\t#{window_id}\t#{session_id}\t#{@muxgrove_role}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_dead}\t#{pane_pid}\t#{@muxgrove_shell_fallback}"
 	out, err := c.RunChecked(ctx, append(args, "-F", format)...)
 	if err != nil {
 		return nil, err
@@ -88,8 +91,9 @@ func ListPanes(ctx context.Context, c *Client, sessionID string) ([]PaneInfo, er
 		return res, nil
 	}
 	for _, line := range strings.Split(out, "\n") {
-		f := splitFields(line, 7)
-		res = append(res, PaneInfo{ID: f[0], WindowID: f[1], SessionID: f[2], Role: f[3], Command: f[4], CWD: f[5], Dead: f[6] == "1"})
+		f := splitFields(line, 9)
+		pid, _ := strconv.Atoi(strings.TrimSpace(f[7]))
+		res = append(res, PaneInfo{ID: f[0], WindowID: f[1], SessionID: f[2], Role: f[3], Command: f[4], CWD: f[5], Dead: f[6] == "1", PID: pid, FallbackShell: strings.TrimSpace(f[8]) == "1"})
 	}
 	return res, nil
 }

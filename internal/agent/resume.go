@@ -134,11 +134,12 @@ func ListResumeOptions(ctx context.Context, st *store.Store, tc *tmux.Client, ws
 	for _, role := range orderedRoles {
 		// Find pane for role from live tmux panes.
 		paneID := ""
-		alive := false
-		for _, p := range tmuxPanes {
-			if p.Role == role {
-				paneID = p.ID
-				alive = !p.Dead
+		var selPane *tmux.PaneInfo
+		for i := range tmuxPanes {
+			if tmuxPanes[i].Role == role {
+				paneID = tmuxPanes[i].ID
+				pc := tmuxPanes[i]
+				selPane = &pc
 				break
 			}
 		}
@@ -163,6 +164,7 @@ func ListResumeOptions(ctx context.Context, st *store.Store, tc *tmux.Client, ws
 		if prov == "" {
 			prov = "claude"
 		}
+		alive := selPane != nil && !selPane.Dead && !selPane.FallbackShell
 		opt := ResumeRoleOption{Role: role, Provider: prov, PaneID: paneID, Status: "unknown", ProcessAlive: alive, Options: []string{}}
 		if conv != nil {
 			opt.Status = conv.Status
@@ -282,22 +284,23 @@ func ResumeConversation(ctx context.Context, st *store.Store, cctx *cli.Context,
 		targs = append(targs, "-c", ws.Path)
 	}
 	targs = append(targs, "--")
-	targs = append(targs, args...)
+	targs = append(targs, tmux.ShellFallbackCommand(args, req.Role)...)
 	if _, err := tc.RunChecked(ctx, targs...); err != nil {
 		return res, &cli.AppError{Code: cli.CodePartial, Exit: cli.ExitPartial, Partial: true, Phase: "resume_spawn", Message: "failed to start resume command: " + err.Error(), Result: res}
 	}
 	_ = tc.SetPaneRole(ctx, opt.PaneID, req.Role)
+	_, _ = tc.RunChecked(ctx, "set-option", "-p", "-t", opt.PaneID, "@muxgrove_shell_fallback", "0")
 
 	// Detect immediate resume rejection (e.g. deleted conversation -> provider exits non-zero).
-	// Poll condition pane_dead for a bounded startup window; exit fast if dead observed.
+	// Poll pane_dead or fallback-shell marker; break early once startup survives 350ms.
 	if mode == "exact" {
 		start := time.Now()
-		for time.Now().Sub(start) < 600*time.Millisecond {
+		for time.Now().Sub(start) < 1500*time.Millisecond {
 			panes, _ := tmux.ListPanes(ctx, tc, binding.SessionID)
 			dead := false
 			for _, p := range panes {
 				if p.ID == opt.PaneID {
-					dead = p.Dead
+					dead = p.Dead || p.FallbackShell
 				}
 			}
 			if dead {
@@ -307,6 +310,9 @@ func ResumeConversation(ctx context.Context, st *store.Store, cctx *cli.Context,
 				res.Reason = "provider rejected resume (conversation missing or expired); start a new conversation explicitly"
 				res.Actions = []cli.Action{{Label: "Start new conversation", Action: "agent_resume", Args: []string{"agent", "resume", "--workspace", req.WorkspaceID, "--role", req.Role, "--mode", "new"}}}
 				return res, &cli.AppError{Code: cli.CodeConflict, Exit: cli.ExitConflict, Phase: "resume_rejected", Message: res.Reason, Result: res}
+			}
+			if time.Since(start) >= 350*time.Millisecond {
+				break
 			}
 			time.Sleep(25 * time.Millisecond)
 		}

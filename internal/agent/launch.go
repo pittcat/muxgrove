@@ -332,12 +332,13 @@ func DeliverTask(ctx context.Context, st *store.Store, cctx *cli.Context, req Ta
 		args := pImpl.LaunchCommand(task, binOverride)
 		res.Args = args
 		tmuxArgs := []string{"respawn-pane", "-k", "-t", chosen.PaneID, "-c", wsPathForWorkspace(ctx, st, req.WorkspaceID), "--"}
-		tmuxArgs = append(tmuxArgs, args...)
+		tmuxArgs = append(tmuxArgs, tmux.ShellFallbackCommand(args, chosen.Role)...)
 		if _, err := tc.RunChecked(ctx, tmuxArgs...); err != nil {
 			_ = saveDelivery(ctx, st, req.WorkspaceID, cctx.Socket, role, &deliveryRecord{OperationID: opID, Generation: binding.Generation, PaneID: chosen.PaneID, Provider: chosen.Provider, State: "unknown"})
 			return res, &cli.AppError{Code: cli.CodePartial, Exit: cli.ExitPartial, Partial: true, Message: "agent launch failed: " + err.Error(), Phase: "agent_launch", Result: res}
 		}
 		_ = tc.SetPaneRole(ctx, chosen.PaneID, chosen.Role)
+		_, _ = tc.RunChecked(ctx, "set-option", "-p", "-t", chosen.PaneID, "@muxgrove_shell_fallback", "0")
 		_, _ = tc.RunChecked(ctx, "set-option", "-p", "-t", chosen.PaneID, "@muxgrove_provider", chosen.Provider)
 	}
 

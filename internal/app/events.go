@@ -278,7 +278,7 @@ func handleAgentStatusLike(ctx context.Context, inv *Invocation, waitingOnly boo
 							if s.ID == b.SessionID && s.Generation == b.Generation && s.WorkspaceID == ws.WorkspaceID {
 								for _, p := range sockPanes[sock] {
 									if p.SessionID == b.SessionID && (p.Role == role || (item.PaneID != "" && p.ID == item.PaneID)) {
-										paneAlive = !p.Dead
+										paneAlive = !p.Dead && !p.FallbackShell
 										item.PaneID = p.ID
 										break
 									}

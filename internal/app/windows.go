@@ -42,11 +42,11 @@ type gitWindowInfo struct {
 	projName string
 }
 
-func pickNvimPane(panes []tmux.PaneInfo) *tmux.PaneInfo {
+func pickNvimPane(panes []tmux.PaneInfo, tree *tmux.ProcessTree) *tmux.PaneInfo {
 	var best *tmux.PaneInfo
 	for i := range panes {
 		p := &panes[i]
-		if p.Dead || !strings.Contains(p.Command, "nvim") {
+		if p.Dead || !tree.PaneHasProcess(*p, "nvim") {
 			continue
 		}
 		if best == nil || paneEditorScore(*p) > paneEditorScore(*best) ||
@@ -63,10 +63,11 @@ func liveNvimPaneCWDs(ctx context.Context, socket string, env []string) []string
 	if err != nil {
 		return nil
 	}
+	tree := tmux.SnapshotProcessTree(ctx)
 	seen := map[string]bool{}
 	var out []string
 	for _, p := range panes {
-		if p.Dead || p.CWD == "" || !strings.Contains(p.Command, "nvim") || seen[p.CWD] {
+		if p.Dead || p.CWD == "" || !tree.PaneHasProcess(p, "nvim") || seen[p.CWD] {
 			continue
 		}
 		seen[p.CWD] = true
@@ -173,13 +174,14 @@ func handleWindows(ctx context.Context, inv *Invocation) (any, []string, error) 
 	}
 	sort.Strings(winOrder)
 
+	tree := tmux.SnapshotProcessTree(ctx)
 	curScopeDir := inv.Ctx.WorkDir
 	winCWDs := make([]string, len(winOrder))
 	cwdSet := map[string]bool{curScopeDir: true}
 	cwdList := []string{curScopeDir}
 	for i, winID := range winOrder {
 		cwd := curScopeDir
-		if best := pickNvimPane(byWin[winID]); best != nil && best.CWD != "" {
+		if best := pickNvimPane(byWin[winID], tree); best != nil && best.CWD != "" {
 			cwd = best.CWD
 		}
 		winCWDs[i] = cwd
@@ -195,7 +197,7 @@ func handleWindows(ctx context.Context, inv *Invocation) (any, []string, error) 
 
 	for i, winID := range winOrder {
 		winPanes := byWin[winID]
-		best := pickNvimPane(winPanes)
+		best := pickNvimPane(winPanes, tree)
 		if best == nil {
 			continue
 		}

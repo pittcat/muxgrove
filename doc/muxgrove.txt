@@ -350,14 +350,20 @@ only the invoking client and `last` returns that client to its prior pane.
   and are never auto-deleted.
 
 
-Layout note: editor-role panes run through a small shell fallback wrapper so
-quitting `nvim` (exit 0 or non-zero) returns to an interactive login shell in the
-worktree and keeps the tmux pane, window, and session alive (non-zero exit status
-is printed above the prompt). MuxGrove windows use `remain-on-exit = failed` for
-other panes: clean exit closes a non-editor pane immediately instead of leaving a
-dead `[exited]` pane, while non-zero exits stay dead for diagnosis. Reopening a
-managed window/session fills missing role panes without restarting surviving
-ones. Only an explicit `exit` of the fallback shell or `stop` tears down the
+Layout note: all MuxGrove role panes with a command or provider (editor and agent
+panes such as `claude`/`codex`, including `agent launch` and `agent resume`
+respawns) run through a shell fallback wrapper with a `trap ':' INT QUIT` guard so
+quitting `nvim`/`claude`/`codex` (exit 0, non-zero or Ctrl+C) returns to an
+interactive login shell in the worktree and keeps the tmux pane, window, and
+session alive (non-zero exit status is printed above the prompt; pane never
+becomes a dead `Pane is dead` pane and exit 0 never closes it). While the pane
+sits in that idle login shell its `@muxgrove_shell_fallback` option is `1`, so
+`ProcessAlive` (`agent status` / `agent resume-options`) reports not-alive and
+reopening the environment or running `agent launch` respawns the role pane in
+place (same pane ID); running role processes are reused without restart.
+`remain-on-exit = failed` remains set on MuxGrove windows/sessions as a safety net
+for non-wrapped commands (e.g. raw `true` pane command closes on clean exit).
+Only an explicit `exit` of the fallback shell or `stop` tears down the
 environment. For path-reused external windows, panes are never modified.
 
 vim:tw=78:ts=8:ft=help:norl:
