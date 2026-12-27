@@ -277,6 +277,9 @@ func (s *Service) OpenWorkspaceByID(ctx context.Context, cctx *cli.Context, st *
 			}
 		}
 	}
+	if cctx.Placement == "window" && res.WindowID != "" && !externalPathReuse {
+		_ = recordManagedWindowSocket(ctx, st, cctx.Socket)
+	}
 
 	if res.SessionID == "" {
 		// Also check for an existing live session carrying this workspace ID (e.g. DB lost or binding row deleted).

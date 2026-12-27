@@ -194,6 +194,21 @@ func TestCrossSocketBindingAndStaleUnbind(t *testing.T) {
 		t.Fatalf("worktree removed while socket2 still running")
 	}
 
+	// --close-windows must not bypass cross-socket running environments.
+	cwPre, cwCode, _ := env.RunCLI(t, []string{"remove", wsID, "--close-windows"}, support.CLIOptions{Socket: env.Socket1})
+	cwp := preflightFromEnv(t, cwPre)
+	if cwCode != cli.ExitConflict || !cwp.Blocked || cwp.CanCloseWindows {
+		t.Fatalf("cross-socket running env must not be window-closable: code=%d p=%+v", cwCode, cwp)
+	}
+	cwConf, cwConfCode, _ := env.RunCLI(t, []string{"remove", wsID, "--close-windows", "--confirm", cwp.ConfirmToken}, support.CLIOptions{Socket: env.Socket1})
+	if cwConfCode != cli.ExitConflict || cwConf.OK {
+		t.Fatalf("cross-socket remove --close-windows unexpectedly succeeded: %+v", cwConf)
+	}
+	sessAfterCW := env.MustTmux(env.Socket2, "list-sessions", "-F", "#{session_id}")
+	if !strings.Contains(sessAfterCW, sB.SessionID) {
+		t.Fatalf("socket2 session killed by remove --close-windows")
+	}
+
 	// Manually unbind on socket2 while it is running should NOT kill tmux session.
 	ub, codeUB, _ := env.RunCLI(t, []string{"unbind", wsID, "--socket", env.Socket2}, support.CLIOptions{})
 	if codeUB != 0 || !ub.OK {
@@ -278,4 +293,103 @@ pre_remove = ["touch created-by-hook.txt"]
 		t.Fatalf("worktree removed despite file created by hook")
 	}
 	_ = r2
+}
+
+func TestRemoveProtectsMainMasterBranches(t *testing.T) {
+	env := support.NewEnv(t)
+	repo := env.NewRepo("protect-repo")
+	if _, err := support.Git(repo, env.BaseEnv(), "checkout", "-q", "-b", "trunk"); err != nil {
+		t.Fatal(err)
+	}
+	wtMain := filepath.Join(env.Root, "wt-branch-main")
+	wtSw := filepath.Join(env.Root, "wt-branch-sw")
+	support.Git(repo, env.BaseEnv(), "worktree", "add", "-q", wtMain, "main")
+	support.Git(repo, env.BaseEnv(), "worktree", "add", "-q", "-b", "feat/sw", wtSw)
+	env.RunCLI(t, []string{"project", "add", repo}, support.CLIOptions{WorkDir: repo})
+
+	mainWS := workspaceIDByPath(t, env, repo)
+	mainLinkWS := workspaceIDByPath(t, env, wtMain)
+	swWS := workspaceIDByPath(t, env, wtSw)
+
+	hasReason := func(p app.PreflightResult, frag string) bool {
+		for _, r := range p.Reasons {
+			if strings.Contains(r, frag) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. Main worktree on non-main branch name (trunk) still blocked by IsMain.
+	pMain, codeM, _ := env.RunCLI(t, []string{"remove", mainWS}, support.CLIOptions{})
+	pm := preflightFromEnv(t, pMain)
+	if codeM != cli.ExitConflict || !pm.IsMain || !pm.Blocked || !hasReason(pm, "main worktree cannot be removed") {
+		t.Fatalf("main worktree on trunk not blocked: code=%d p=%+v", codeM, pm)
+	}
+	cm, cmc, _ := env.RunCLI(t, []string{"remove", mainWS, "--confirm", pm.ConfirmToken}, support.CLIOptions{})
+	if cmc != cli.ExitConflict || cm.OK {
+		t.Fatalf("main worktree remove confirm succeeded")
+	}
+
+	// 2. Linked worktree checking out branch main: protected by branch name, even with a running window + --close-windows.
+	preL, _, _ := env.RunCLI(t, []string{"remove", mainLinkWS}, support.CLIOptions{})
+	pl := preflightFromEnv(t, preL)
+	if !pl.Blocked || pl.IsMain || !pl.BranchProtected || !hasReason(pl, "protected branch main cannot be removed") {
+		t.Fatalf("linked main branch worktree not branch-protected: %+v", pl)
+	}
+
+	rOpen, oCode, _ := env.RunCLI(t, []string{"open", mainLinkWS, "--placement", "window", "--background"}, support.CLIOptions{WorkDir: repo})
+	if oCode != 0 || !rOpen.OK {
+		t.Fatalf("open window for wtMain failed: %+v", rOpen.Error)
+	}
+	o := openResult(t, rOpen)
+	if o.WindowID == "" {
+		t.Fatalf("expected window id for window placement open")
+	}
+
+	cwPre, cwCode, _ := env.RunCLI(t, []string{"remove", mainLinkWS, "--close-windows"}, support.CLIOptions{})
+	cwp := preflightFromEnv(t, cwPre)
+	if cwCode != cli.ExitConflict || !cwp.Blocked || cwp.CanCloseWindows || !cwp.BranchProtected {
+		t.Fatalf("protected branch must not allow CanCloseWindows: code=%d p=%+v", cwCode, cwp)
+	}
+	cwConf, cwConfCode, _ := env.RunCLI(t, []string{"remove", mainLinkWS, "--close-windows", "--confirm", cwp.ConfirmToken}, support.CLIOptions{})
+	if cwConfCode != cli.ExitConflict || cwConf.OK {
+		t.Fatalf("protected branch remove --close-windows succeeded: %+v", cwConf)
+	}
+	winsNow := env.MustTmux(env.Socket1, "list-windows", "-a", "-F", "#{window_id}")
+	if !strings.Contains(winsNow, o.WindowID) {
+		t.Fatalf("window closed on branch-protected remove: %s", winsNow)
+	}
+	if _, err := os.Stat(wtMain); err != nil {
+		t.Fatalf("branch-protected worktree directory removed: %v", err)
+	}
+
+	// stop remains allowed on protected branch worktree and closes its window.
+	stopWorkspace(t, env, mainLinkWS, env.Socket1)
+	winsAfterStop, _, _ := env.Tmux(env.Socket1, "list-windows", "-a", "-F", "#{window_id}")
+	if strings.Contains(winsAfterStop, o.WindowID) {
+		t.Fatalf("window still running after stop on protected branch worktree: %s", winsAfterStop)
+	}
+
+	// 3. Switch branch to master after an unblocked preflight invalidates token and blocks removal.
+	preSw, swPreCode, _ := env.RunCLI(t, []string{"remove", swWS}, support.CLIOptions{})
+	psw := preflightFromEnv(t, preSw)
+	if swPreCode != cli.ExitConflict || psw.Blocked || psw.ConfirmToken == "" {
+		t.Fatalf("expected clean offline preflight on feat/sw: code=%d p=%+v", swPreCode, psw)
+	}
+	if _, err := support.Git(wtSw, env.BaseEnv(), "checkout", "-q", "-b", "master"); err != nil {
+		t.Fatal(err)
+	}
+	cSw, cSwCode, _ := env.RunCLI(t, []string{"remove", swWS, "--confirm", psw.ConfirmToken}, support.CLIOptions{})
+	if cSwCode != cli.ExitConflict || cSw.OK {
+		t.Fatalf("old token still removed worktree after branch switched to master: %+v", cSw)
+	}
+	preSw2, _, _ := env.RunCLI(t, []string{"remove", swWS}, support.CLIOptions{})
+	psw2 := preflightFromEnv(t, preSw2)
+	if !psw2.Blocked || !psw2.BranchProtected || psw2.Branch != "master" || !hasReason(psw2, "protected branch master cannot be removed") {
+		t.Fatalf("fresh preflight did not pick up live master branch protection: %+v", psw2)
+	}
+	if _, err := os.Stat(wtSw); err != nil {
+		t.Fatalf("wtSw removed after branch switch to master: %v", err)
+	}
 }

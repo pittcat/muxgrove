@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -34,20 +35,23 @@ type EnvImpact struct {
 }
 
 type PreflightResult struct {
-	Kind              string             `json:"kind"` // stop or remove
-	WorkspaceID       string             `json:"workspace_id"`
-	ProjectID         string             `json:"project_id"`
-	Path              string             `json:"path"`
-	Branch            string             `json:"branch"`
-	IsMain            bool               `json:"is_main"`
-	Locked            bool               `json:"locked"`
-	Blocked           bool               `json:"blocked"`
-	Reasons           []string           `json:"reasons"`
-	Status            git.WorktreeStatus `json:"git_status"`
-	Environments      []EnvImpact        `json:"environments"`
-	TargetEnvironment *EnvImpact         `json:"target_environment,omitempty"` // on current socket for stop
-	ConfirmToken      string             `json:"confirm_token,omitempty"`
-	TokenExpiresAt    int64              `json:"token_expires_at,omitempty"`
+	Kind                string             `json:"kind"` // stop or remove
+	WorkspaceID         string             `json:"workspace_id"`
+	ProjectID           string             `json:"project_id"`
+	Path                string             `json:"path"`
+	Branch              string             `json:"branch"`
+	IsMain              bool               `json:"is_main"`
+	Locked              bool               `json:"locked"`
+	Blocked             bool               `json:"blocked"`
+	Reasons             []string           `json:"reasons"`
+	Status              git.WorktreeStatus `json:"git_status"`
+	Environments        []EnvImpact        `json:"environments"`
+	TargetEnvironment   *EnvImpact         `json:"target_environment,omitempty"` // on current socket for stop
+	ClosableWindowCount int                `json:"closable_window_count,omitempty"`
+	CanCloseWindows     bool               `json:"can_close_windows,omitempty"`
+	BranchProtected     bool               `json:"branch_protected,omitempty"`
+	ConfirmToken        string             `json:"confirm_token,omitempty"`
+	TokenExpiresAt      int64              `json:"token_expires_at,omitempty"`
 }
 
 type confirmRecord struct {
@@ -68,6 +72,50 @@ func computePreflightDigest(p *PreflightResult) string {
 	return h
 }
 
+const managedWindowSocketsKey = "window_sockets:managed"
+
+func loadManagedWindowSockets(ctx context.Context, st *store.Store) []string {
+	raw, ok, err := st.GetPreference(ctx, managedWindowSocketsKey)
+	if err != nil || !ok || raw == "" {
+		return nil
+	}
+	var socks []string
+	if json.Unmarshal([]byte(raw), &socks) != nil {
+		return nil
+	}
+	out := make([]string, 0, len(socks))
+	for _, s := range socks {
+		if strings.TrimSpace(s) != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func recordManagedWindowSocket(ctx context.Context, st *store.Store, socket string) error {
+	if strings.TrimSpace(socket) == "" {
+		return nil
+	}
+	socks := loadManagedWindowSockets(ctx, st)
+	for _, s := range socks {
+		if s == socket {
+			return nil
+		}
+	}
+	socks = append(socks, socket)
+	sort.Strings(socks)
+	raw, err := json.Marshal(socks)
+	if err != nil {
+		return err
+	}
+	return st.SetPreference(ctx, managedWindowSocketsKey, string(raw))
+}
+
+func isProtectedBranch(branch string) bool {
+	b := strings.TrimPrefix(branch, "refs/heads/")
+	return b == "main" || b == "master"
+}
+
 func sha256Hex(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
@@ -84,12 +132,17 @@ func (s *Service) buildPreflight(ctx context.Context, st *store.Store, g *git.Gi
 			if resolvedCleanPath(wt.Path) == resolvedCleanPath(ws.Path) {
 				p.Locked = wt.Locked
 				p.IsMain = wt.IsMain
+				p.Branch = wt.Branch
 				break
 			}
 		}
 	}
+	p.BranchProtected = isProtectedBranch(p.Branch)
 	if kind == "remove" && p.IsMain {
 		p.Reasons = append(p.Reasons, "main worktree cannot be removed")
+	}
+	if kind == "remove" && p.BranchProtected {
+		p.Reasons = append(p.Reasons, "protected branch "+strings.TrimPrefix(p.Branch, "refs/heads/")+" cannot be removed")
 	}
 	if kind == "remove" && p.Locked {
 		p.Reasons = append(p.Reasons, "worktree is locked")
@@ -169,15 +222,33 @@ func (s *Service) buildPreflight(ctx context.Context, st *store.Store, g *git.Gi
 
 	// Window-mode environments live inside shared sessions without DB session bindings;
 	// surface tagged windows as running environments so stop/remove see them safely.
+	// Include all sockets where managed windows were previously opened or observed so a
+	// window on another socket is never missed by remove/stop preflight.
 	winSockSet := map[string]bool{cctx.Socket: true}
 	for _, b := range bindings {
 		winSockSet[b.Socket] = true
 	}
+	for _, sock := range loadManagedWindowSockets(ctx, st) {
+		if sock != "" {
+			winSockSet[sock] = true
+		}
+	}
+	socks := make([]string, 0, len(winSockSet))
 	for sock := range winSockSet {
+		socks = append(socks, sock)
+	}
+	sort.Strings(socks)
+	for _, sock := range socks {
 		wtc := tmux.NewClient(sock, cctx.Env)
 		wins, werr := tmux.ListManagedWindows(ctx, wtc)
 		if werr != nil {
 			continue
+		}
+		for _, w := range wins {
+			if w.WorkspaceID != "" {
+				_ = recordManagedWindowSocket(ctx, st, sock)
+				break
+			}
 		}
 		for _, w := range wins {
 			if w.WorkspaceID != ws.WorkspaceID {
@@ -224,6 +295,24 @@ func (s *Service) buildPreflight(ctx context.Context, st *store.Store, g *git.Gi
 		}
 	}
 	p.Blocked = len(p.Reasons) > 0
+	if kind == "remove" && p.Blocked {
+		closable := 0
+		otherEnvBlocker := false
+		for _, e := range p.Environments {
+			if e.State == "running" {
+				if e.Scope == "window" && e.Socket == cctx.Socket {
+					closable++
+				} else {
+					otherEnvBlocker = true
+				}
+			} else if e.State == "unreachable" || e.State == "conflict" {
+				otherEnvBlocker = true
+			}
+		}
+		p.ClosableWindowCount = closable
+		gsClean := gs.TrackedCount == 0 && gs.UntrackedCount == 0 && gs.IgnoredCount == 0
+		p.CanCloseWindows = closable > 0 && !otherEnvBlocker && !p.IsMain && !p.BranchProtected && !p.Locked && gsClean
+	}
 	return p, nil
 }
 
@@ -433,8 +522,22 @@ func handleStop(ctx context.Context, inv *Invocation) (any, []string, error) {
 	}, nil, nil
 }
 
+func resolveRemoveArgs(args []string) (confirm string, closeWindows bool, rest []string) {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--confirm" && i+1 < len(args) {
+			confirm = args[i+1]
+			i++
+		} else if args[i] == "--close-windows" {
+			closeWindows = true
+		} else {
+			rest = append(rest, args[i])
+		}
+	}
+	return confirm, closeWindows, rest
+}
+
 func handleRemove(ctx context.Context, inv *Invocation) (any, []string, error) {
-	confirm, rest := resolveConfirmArg(inv.Args)
+	confirm, closeWindows, rest := resolveRemoveArgs(inv.Args)
 	st, err := inv.Service.OpenStore(inv.Ctx)
 	if err != nil {
 		return nil, nil, err
@@ -458,11 +561,19 @@ func handleRemove(ctx context.Context, inv *Invocation) (any, []string, error) {
 	}
 
 	if confirm == "" {
+		msg := "remove requires preflight review and --confirm token (active environments must be stopped first)"
+		if closeWindows && p.Blocked && p.CanCloseWindows {
+			msg = fmt.Sprintf("remove requires confirmation; confirmed run will close %d tmux window(s) on target socket", p.ClosableWindowCount)
+		}
+		confirmArgs := []string{"remove", ws.WorkspaceID, "--confirm", p.ConfirmToken}
+		if closeWindows {
+			confirmArgs = append(confirmArgs, "--close-windows")
+		}
 		return p, nil, &cli.AppError{
 			Code: cli.CodeConfirmationRequire, Exit: cli.ExitConflict,
-			Message: "remove requires preflight review and --confirm token (active environments must be stopped first)",
+			Message: msg,
 			Phase:   "remove_preflight", Result: p,
-			Actions: []cli.Action{{Label: "Confirm remove (if unblocked)", Action: "remove", Args: []string{"remove", ws.WorkspaceID, "--confirm", p.ConfirmToken}}},
+			Actions: []cli.Action{{Label: "Confirm remove (if unblocked)", Action: "remove", Args: confirmArgs}},
 		}
 	}
 
@@ -474,9 +585,53 @@ func handleRemove(ctx context.Context, inv *Invocation) (any, []string, error) {
 		_ = saveConfirmToken(ctx, st, pFresh)
 		return pFresh, nil, &cli.AppError{Code: cli.CodeConfirmationRequire, Exit: cli.ExitConflict, Phase: "remove_preflight", Message: reason, Result: pFresh}
 	}
-	if pFresh.Blocked {
+	if pFresh.Blocked && !(closeWindows && pFresh.CanCloseWindows) {
 		_ = saveConfirmToken(ctx, st, pFresh)
 		return pFresh, nil, &cli.AppError{Code: cli.CodeConflict, Exit: cli.ExitConflict, Phase: "remove_preflight", Message: "remove blocked by preflight: " + strings.Join(pFresh.Reasons, "; "), Result: pFresh}
+	}
+
+	var closedWindowIDs []string
+	if closeWindows {
+		expectedGen := map[string]string{}
+		for _, imp := range pFresh.Environments {
+			if imp.Scope == "window" && imp.Socket == inv.Ctx.Socket && imp.WindowID != "" {
+				expectedGen[imp.WindowID] = imp.Generation
+			}
+		}
+		tc := tmux.NewClient(inv.Ctx.Socket, inv.Ctx.Env)
+		wins, werr := tmux.ListManagedWindows(ctx, tc)
+		if werr != nil {
+			return pFresh, nil, cli.NewError(cli.CodeInternal, "list managed windows failed: "+werr.Error(), cli.ExitInternal)
+		}
+		var targets []tmux.ManagedWindowInfo
+		for _, w := range wins {
+			if w.WorkspaceID != ws.WorkspaceID || w.ID == "" {
+				continue
+			}
+			gen, tracked := expectedGen[w.ID]
+			if !tracked {
+				return pFresh, nil, cli.NewError(cli.CodeConflict, "tagged window appeared after preflight; run preflight again: "+w.ID, cli.ExitConflict)
+			}
+			if gen != "" && w.Generation != gen {
+				return pFresh, nil, cli.NewError(cli.CodeConflict, "window changed since preflight; refusing to close "+w.ID, cli.ExitConflict)
+			}
+			targets = append(targets, w)
+		}
+		for _, w := range targets {
+			if _, err := tc.RunChecked(ctx, "kill-window", "-t", w.ID); err != nil {
+				return pFresh, nil, cli.NewError(cli.CodeInternal, "kill-window failed for "+w.ID+": "+err.Error(), cli.ExitInternal)
+			}
+			closedWindowIDs = append(closedWindowIDs, w.ID)
+		}
+		if len(closedWindowIDs) > 0 {
+			pFresh, err = inv.Service.buildPreflight(ctx, st, g, inv.Ctx, ws, "remove")
+			if err != nil {
+				return nil, nil, err
+			}
+			if pFresh.Blocked {
+				return pFresh, nil, &cli.AppError{Code: cli.CodeConflict, Exit: cli.ExitConflict, Phase: "remove_preflight", Message: "remove blocked by preflight after closing windows: " + strings.Join(pFresh.Reasons, "; "), Result: pFresh}
+			}
+		}
 	}
 
 	// Verify worktree git identity before removal.
@@ -519,10 +674,17 @@ func handleRemove(ctx context.Context, inv *Invocation) (any, []string, error) {
 		// Path already removed by git; report partial rather than hiding.
 		return map[string]any{"removed": true, "path": pathRemoved}, nil, &cli.AppError{Code: cli.CodePartial, Exit: cli.ExitPartial, Partial: true, Phase: "db_cleanup", Message: "worktree removed in git but DB cleanup failed: " + err.Error()}
 	}
-	return map[string]any{
+	res := map[string]any{
 		"removed": true, "workspace_id": wsID, "path": pathRemoved,
 		"branch": branch, "branch_preserved": true,
-	}, nil, nil
+	}
+	if closeWindows {
+		res["closed_window_count"] = len(closedWindowIDs)
+		if len(closedWindowIDs) > 0 {
+			res["closed_windows"] = closedWindowIDs
+		}
+	}
+	return res, nil, nil
 }
 
 func handleUnbind(ctx context.Context, inv *Invocation) (any, []string, error) {

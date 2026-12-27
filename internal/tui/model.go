@@ -599,8 +599,13 @@ func (m Model) confirmAction() (tea.Model, tea.Cmd) {
 	token := pf.ConfirmToken
 	ctx, cctx := m.ctx, m.cctx
 	m.statusMsg = "applying..."
+	closeWindows := kind == "remove" && pf.CanCloseWindows
 	return m, func() tea.Msg {
-		_, err := app.RunCommandInProcess(ctx, cctx, []string{kind, targetID, "--confirm", token})
+		args := []string{kind, targetID, "--confirm", token}
+		if closeWindows {
+			args = append(args, "--close-windows")
+		}
+		_, err := app.RunCommandInProcess(ctx, cctx, args)
 		return opDoneMsg{kind: kind, targetID: targetID, err: err, msg: fmt.Sprintf("%s completed for %s", kind, targetID[:minInt(8, len(targetID))])}
 	}
 }

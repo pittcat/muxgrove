@@ -143,6 +143,7 @@ muxgrove stop <workspace-id> --json
 muxgrove stop <workspace-id> --confirm <token> --json
 muxgrove remove <workspace-id> --json
 muxgrove remove <workspace-id> --confirm <token> --json
+muxgrove remove <workspace-id> --close-windows --json   # 确认时联动关闭本 socket 的受管窗口
 ```
 
 ### JSON v1 与退出码
@@ -155,8 +156,9 @@ muxgrove remove <workspace-id> --confirm <token> --json
 
 ### 停止与移除保护（KTD8、AE4）
 
-- 主工作树、锁定工作树、含已跟踪改动/未跟踪文件/忽略文件的工作树一律阻止移除。
-- 同一工作树若在**其他 socket** 上仍有活动会话或不可核实绑定，移除预检列出对应环境标识并阻止。
+- 主工作树（`IsMain`）、检出 **`main` / `master` 分支的工作树**（按实时分支名判定，预检返回 `branch_protected`，预检后切到保护分支也会拦截；仅禁止 `remove`，允许 `stop`）、锁定工作树、含已跟踪改动/未跟踪文件/忽略文件的工作树一律阻止移除。
+- 同一工作树若在**其他 socket** 上仍有活动会话、受管窗口（覆盖 `window_sockets:managed` 登记的曾打开/观察到受管窗口的 socket）或不可核实绑定，移除预检列出对应环境标识并阻止（`--close-windows` 也不能绕过跨 socket 运行窗口）。
+- 默认仍在运行环境存在时阻止 `remove`；加 `--close-windows` 时（仅在 `--confirm` 令牌校验通过后），会先关闭本目标 socket 上经窗口标签/generation 校验属于该工作树的 tmux 窗口，再重新预检并移除工作树。预检返回 `can_close_windows` / `closable_window_count` 且预检本身绝不关窗；若还有其他阻塞（脏文件、主树、跨 socket 运行/失联环境），窗口与工作树都不会被改动。Neovim 插件 `remove` / `:MuxGroveRemove` 在仅被本 socket 窗口阻塞时会在确认框说明并自动带上 `--close-windows`。
 - 确认凭据短期（60 秒）且单次有效；预检后任何文件变化（包括忽略目录内新写文件）都会使凭据失效并拒绝。
 - 受信任的 `pre_remove` Hook 运行后再次检查状态；Git 移除使用普通 `git worktree remove`，绝不带 `--force`。
   Git 拒绝时保留记录与目录。对已失联 socket 可用 `unbind --socket <s>` 手动解绑本地记录，不对远端发指令。

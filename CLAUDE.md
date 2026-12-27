@@ -32,7 +32,7 @@ Makefile                    build / install / test / test-lua / lint 包装脚�
 
 - 测试和代码调用 tmux 一律显式 `tmux -S <socket>`，清除子进程 `TMUX`、`TMUX_TMPDIR`，确保 UTF-8 locale（`LC_ALL=en_US.UTF-8` 或调用端 UTF-8 locale），否则 tmux 会把 `-F` 里的 TAB 替换成 `_`。
 - 绝不接触用户默认 socket、真实 Neovim 实例、真实 `~/.claude` 或 `~/.codex` 配置。测试只清理本测试创建的 socket / 临时目录。
-- 工作树移除禁止 `git worktree remove --force`、禁止递归兜底删除非空目录；主工作树、锁定项、脏改动/忽略文件、跨 socket 活动绑定一律阻止。
+- 工作树移除禁止 `git worktree remove --force`、禁止递归兜底删除非空目录；主工作树（`IsMain`）、`main`/`master` 分支工作树（按实时分支名判定）、锁定项、脏改动/忽略文件、跨 socket 活动绑定与跨 socket 受管窗口（预检覆盖 `window_sockets:managed` 已知 socket）一律阻止（保护分支仅禁 `remove`，允许 `stop`）。
 - 任务正文绝不写入 SQLite、preferences、日志或持久模板；Hook 仅解析白名单字段（不解析 `prompt` / `message` / `last_assistant_message`）。
 - 机器模式（`--json`）不读 stdin 确认；`stop`/`remove` 两步使用短期单次确认 token，状态变化后必须重新预检。
 

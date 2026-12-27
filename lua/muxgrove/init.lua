@@ -238,6 +238,9 @@ function M.remove(opts, cb)
     local args = { "remove", ws_id }
     if opts.confirm_token then
         vim.list_extend(args, { "--confirm", opts.confirm_token })
+        if opts.close_windows then
+            table.insert(args, "--close-windows")
+        end
         client.request(args, function(err, res) cb(err, res) end, req_opts)
         return
     end
@@ -249,11 +252,16 @@ function M.remove(opts, cb)
                     cb(nil, { cancelled = true, preflight = preflight })
                     return
                 end
-                if preflight.blocked then
+                local close_windows = (opts.close_windows == true) or (preflight.can_close_windows == true)
+                if preflight.blocked and not (close_windows and preflight.can_close_windows == true) then
                     cb({ code = "conflict", message = "remove blocked by preflight: " .. table.concat(preflight.reasons or {}, "; "), preflight = preflight })
                     return
                 end
-                client.request({ "remove", ws_id, "--confirm", preflight.confirm_token }, function(cerr, cres)
+                local confirm_args = { "remove", ws_id, "--confirm", preflight.confirm_token }
+                if close_windows then
+                    table.insert(confirm_args, "--close-windows")
+                end
+                client.request(confirm_args, function(cerr, cres)
                     cb(cerr, cres)
                 end, req_opts)
             end
@@ -267,7 +275,9 @@ function M.remove(opts, cb)
             else
                 local reason_text = (preflight.reasons and #preflight.reasons > 0)
                     and ("\nreasons: " .. table.concat(preflight.reasons, "; ")) or ""
-                local prompt = string.format("Remove worktree %s (branch %s kept)? tracked=%d untracked=%d%s", preflight.path or ws_id, preflight.branch or "", (preflight.git_status or {}).tracked_count or 0, (preflight.git_status or {}).untracked_count or 0, reason_text)
+                local close_text = (preflight.can_close_windows == true)
+                    and string.format("\nwill close %d running tmux window(s) on this socket before removing", preflight.closable_window_count or 1) or ""
+                local prompt = string.format("Remove worktree %s (branch %s kept)? tracked=%d untracked=%d%s%s", preflight.path or ws_id, preflight.branch or "", (preflight.git_status or {}).tracked_count or 0, (preflight.git_status or {}).untracked_count or 0, reason_text, close_text)
                 ui.select({ "Cancel", "Confirm remove" }, {
                     prompt = prompt,
                     kind = "muxgrove_confirm",

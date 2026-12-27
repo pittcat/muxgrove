@@ -165,6 +165,7 @@ muxgrove stop <workspace-id> --json                     # -> preflight + confirm
 muxgrove stop <workspace-id> --confirm <token> --json
 muxgrove remove <workspace-id> --json                   # -> preflight + confirm_token
 muxgrove remove <workspace-id> --confirm <token> --json
+muxgrove remove <workspace-id> --close-windows --json  # -> preflight (closes target-socket tmux windows on confirm)
 ```
 
 ### JSON v1 protocol and exit codes
@@ -194,9 +195,23 @@ Exit codes: `0` success, `2` invalid input, `3` conflict / `confirmation_require
   verifies session ownership (`@muxgrove_workspace`, `@muxgrove_generation`, path),
   then kills that session by ID only. Code, untracked files and conversation index
   are preserved.
-- `remove` checks main worktree, lock, tracked changes, untracked files, ignored
+- `remove` checks main worktree (`IsMain`), worktrees on protected branches
+  **`main` or `master`** (matched by live checked-out branch, `branch_protected` in
+  preflight; branch-switch after preflight invalidates the token; `stop` remains
+  allowed), lock, tracked changes, untracked files, ignored
   files, active bindings on **all sockets**, and stale/unverifiable bindings. Active
-  environments must be stopped explicitly first. Confirmation tokens are single-use
+  environments must be stopped explicitly first, unless `--close-windows` is used:
+  with `--close-windows` (and only after `--confirm` token verification), `remove`
+  closes verified tmux windows tagged with that workspace on the **target socket**
+  (`@muxgrove_window_workspace`) and removes the worktree in one step. Preflight
+  reports `can_close_windows` and `closable_window_count` and never closes windows
+  before confirmation; if any non-window blocker remains (dirty files, main worktree,
+  cross-socket running/unverifiable environments), neither windows nor worktree are
+  removed. The Lua plugin `remove` / `:MuxGroveRemove` automatically uses this when
+  only target-socket tmux windows block removal. Tagged windows on other sockets
+  (any socket where managed windows were opened or observed, tracked in
+  `preferences` key `window_sockets:managed`) are included in preflight environments
+  and also block `remove` / `--close-windows` until stopped on that socket. Confirmation tokens are single-use
   and short-lived (60s); any change after preflight (including new files inside
   ignored directories) invalidates the token and forces fresh preflight. Trusted
   `pre_remove` hooks run before a final state re-check. Git removal never uses

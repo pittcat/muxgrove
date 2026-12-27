@@ -261,3 +261,175 @@ func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+func TestWindowPlacementRemoveCloseWindows(t *testing.T) {
+	env := support.NewEnv(t)
+	repo := env.NewRepo("rm-close-repo")
+	writeWindowTestTemplate(t, env)
+	env.RunCLI(t, []string{"project", "add", repo}, support.CLIOptions{WorkDir: repo})
+
+	wt1 := filepath.Join(env.Root, "wt-rm-one")
+	wt2 := filepath.Join(env.Root, "wt-rm-two")
+	support.Git(repo, env.BaseEnv(), "worktree", "add", "-q", wt1, "-b", "feat/rm-one")
+	support.Git(repo, env.BaseEnv(), "worktree", "add", "-q", wt2, "-b", "feat/rm-two")
+	ws1 := workspaceIDByPath(t, env, wt1)
+	ws2 := workspaceIDByPath(t, env, wt2)
+
+	r1, code1, _ := env.RunCLI(t, []string{"open", ws1, "--placement", "window", "--template", "wtest", "--background"}, support.CLIOptions{WorkDir: repo})
+	if code1 != 0 || !r1.OK {
+		t.Fatalf("open ws1 failed: %+v", r1.Error)
+	}
+	o1 := openResult(t, r1)
+	r2, code2, _ := env.RunCLI(t, []string{"open", ws2, "--placement", "window", "--template", "wtest", "--background"}, support.CLIOptions{WorkDir: repo})
+	if code2 != 0 || !r2.OK {
+		t.Fatalf("open ws2 failed: %+v", r2.Error)
+	}
+	o2 := openResult(t, r2)
+	wtSessID := o1.SessionID
+	if o2.SessionID != wtSessID || o1.WindowID == o2.WindowID {
+		t.Fatalf("expected two windows in one WT session: %+v %+v", o1, o2)
+	}
+
+	// Dirty worktree: --close-windows must neither remove the worktree nor kill its window.
+	dirtyFile := filepath.Join(wt1, "dirty.txt")
+	if err := os.WriteFile(dirtyFile, []byte("dirty"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dPre, dCode, _ := env.RunCLI(t, []string{"remove", ws1, "--close-windows"}, support.CLIOptions{})
+	dp := preflightFromEnv(t, dPre)
+	if dCode != cli.ExitConflict || !dp.Blocked || dp.CanCloseWindows {
+		t.Fatalf("dirty worktree must not be window-closable: code=%d p=%+v", dCode, dp)
+	}
+	dConf, dConfCode, _ := env.RunCLI(t, []string{"remove", ws1, "--close-windows", "--confirm", dp.ConfirmToken}, support.CLIOptions{})
+	if dConfCode != cli.ExitConflict || dConf.OK {
+		t.Fatalf("dirty remove --close-windows unexpectedly succeeded: %+v", dConf)
+	}
+	if _, err := os.Stat(wt1); err != nil {
+		t.Fatalf("dirty worktree directory removed: %v", err)
+	}
+	if countSessionWindows(env, wtSessID) != 2 {
+		t.Fatalf("window was closed on a blocked dirty remove")
+	}
+	if err := os.Remove(dirtyFile); err != nil {
+		t.Fatal(err)
+	}
+
+	// Clean worktree with only target-socket window running: preflight reports closable without closing yet.
+	pre, pCode, _ := env.RunCLI(t, []string{"remove", ws1, "--close-windows"}, support.CLIOptions{})
+	p := preflightFromEnv(t, pre)
+	if pCode != cli.ExitConflict || !p.Blocked || !p.CanCloseWindows || p.ClosableWindowCount != 1 || p.ConfirmToken == "" {
+		t.Fatalf("expected window-closable preflight: code=%d p=%+v", pCode, p)
+	}
+	if countSessionWindows(env, wtSessID) != 2 {
+		t.Fatalf("preflight must not close tmux windows before confirmation")
+	}
+
+	// Confirm with --close-windows: worktree removed, branch kept, target window closed, sibling survives.
+	sessBefore := countTmuxSessions(env)
+	conf, confCode, _ := env.RunCLI(t, []string{"remove", ws1, "--confirm", p.ConfirmToken, "--close-windows"}, support.CLIOptions{})
+	if confCode != 0 || !conf.OK {
+		t.Fatalf("remove --close-windows confirm failed: code=%d env=%s", confCode, mustJSON(conf))
+	}
+	cb, _ := json.Marshal(conf.Result)
+	var cr struct {
+		Removed           bool     `json:"removed"`
+		ClosedWindows     []string `json:"closed_windows"`
+		ClosedWindowCount int      `json:"closed_window_count"`
+		BranchPreserved   bool     `json:"branch_preserved"`
+	}
+	if err := json.Unmarshal(cb, &cr); err != nil {
+		t.Fatal(err)
+	}
+	if !cr.Removed || !cr.BranchPreserved || cr.ClosedWindowCount != 1 || len(cr.ClosedWindows) != 1 || cr.ClosedWindows[0] != o1.WindowID {
+		t.Fatalf("unexpected close-windows result: %+v", cr)
+	}
+	if _, err := os.Stat(wt1); !os.IsNotExist(err) {
+		t.Fatalf("worktree dir still exists after remove: %v", err)
+	}
+	br, _ := support.Git(repo, env.BaseEnv(), "branch", "--list", "feat/rm-one")
+	if strings.TrimSpace(br) == "" {
+		t.Fatalf("branch feat/rm-one was not preserved")
+	}
+	winsAfter := env.MustTmux(env.Socket1, "list-windows", "-t", wtSessID, "-F", "#{window_id}")
+	if strings.Contains(winsAfter, o1.WindowID) || !strings.Contains(winsAfter, o2.WindowID) {
+		t.Fatalf("remove closed wrong window or lost sibling: %s", winsAfter)
+	}
+	if countTmuxSessions(env) != sessBefore {
+		t.Fatalf("WT session count changed after closing one window")
+	}
+}
+
+func TestRemoveTracksWindowSocketsAcrossServers(t *testing.T) {
+	env := support.NewEnv(t)
+	repo := env.NewRepo("xsock-win-repo")
+	env.RunCLI(t, []string{"project", "add", repo}, support.CLIOptions{WorkDir: repo})
+
+	wt := filepath.Join(env.Root, "wt-xsock-win")
+	support.Git(repo, env.BaseEnv(), "worktree", "add", "-q", wt, "-b", "feat/xsock-win")
+	wsID := workspaceIDByPath(t, env, wt)
+
+	r1, c1, _ := env.RunCLI(t, []string{"open", wsID, "--placement", "window", "--background"}, support.CLIOptions{Socket: env.Socket1, WorkDir: repo})
+	r2, c2, _ := env.RunCLI(t, []string{"open", wsID, "--placement", "window", "--background"}, support.CLIOptions{Socket: env.Socket2, WorkDir: repo})
+	if c1 != 0 || !r1.OK || c2 != 0 || !r2.OK {
+		t.Fatalf("open window on both sockets failed: %+v %+v", r1.Error, r2.Error)
+	}
+	o1 := openResult(t, r1)
+	o2 := openResult(t, r2)
+	if o1.WindowID == "" || o2.WindowID == "" {
+		t.Fatalf("expected tagged windows on both sockets: %+v %+v", o1, o2)
+	}
+
+	// Stop window on socket1 only; window on socket2 stays running with no DB session bindings.
+	stopWorkspace(t, env, wsID, env.Socket1)
+	if w := env.MustTmux(env.Socket2, "list-windows", "-a", "-F", "#{window_id}"); !strings.Contains(w, o2.WindowID) {
+		t.Fatalf("window on socket2 expected running, got %s", w)
+	}
+
+	// Plain remove preflight on socket1 must discover and block on socket2's running window.
+	pre1, codePre1, _ := env.RunCLI(t, []string{"remove", wsID}, support.CLIOptions{Socket: env.Socket1})
+	p1 := preflightFromEnv(t, pre1)
+	if codePre1 != cli.ExitConflict || !p1.Blocked {
+		t.Fatalf("remove preflight on socket1 missed running window on socket2: code=%d p=%+v", codePre1, p1)
+	}
+	foundS2Window := false
+	for _, e := range p1.Environments {
+		if e.Socket == env.Socket2 && e.WindowID == o2.WindowID && e.State == "running" && e.Scope == "window" {
+			foundS2Window = true
+		}
+	}
+	if !foundS2Window {
+		t.Fatalf("socket2 running window not surfaced in preflight environments: %+v", p1.Environments)
+	}
+
+	// --close-windows on socket1 must not bypass cross-socket running window either.
+	cwPre, cwCode, _ := env.RunCLI(t, []string{"remove", wsID, "--close-windows"}, support.CLIOptions{Socket: env.Socket1})
+	cwp := preflightFromEnv(t, cwPre)
+	if cwCode != cli.ExitConflict || !cwp.Blocked || cwp.CanCloseWindows {
+		t.Fatalf("cross-socket window should block CanCloseWindows: code=%d p=%+v", cwCode, cwp)
+	}
+	cwConf, cwConfCode, _ := env.RunCLI(t, []string{"remove", wsID, "--close-windows", "--confirm", cwp.ConfirmToken}, support.CLIOptions{Socket: env.Socket1})
+	if cwConfCode != cli.ExitConflict || cwConf.OK {
+		t.Fatalf("remove --close-windows removed worktree while socket2 window running: %+v", cwConf)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatalf("worktree dir removed while socket2 window still open: %v", err)
+	}
+	if w := env.MustTmux(env.Socket2, "list-windows", "-a", "-F", "#{window_id}"); !strings.Contains(w, o2.WindowID) {
+		t.Fatalf("window on socket2 was closed by socket1 remove: %s", w)
+	}
+
+	// Stop window on socket2, then remove from socket1 succeeds cleanly (branch preserved).
+	stopWorkspace(t, env, wsID, env.Socket2)
+	okPre, _, _ := env.RunCLI(t, []string{"remove", wsID, "--close-windows"}, support.CLIOptions{Socket: env.Socket1})
+	op := preflightFromEnv(t, okPre)
+	if op.Blocked || op.ConfirmToken == "" {
+		t.Fatalf("expected unblocked preflight after all windows stopped: %+v", op)
+	}
+	doneRm, doneCode, _ := env.RunCLI(t, []string{"remove", wsID, "--confirm", op.ConfirmToken, "--close-windows"}, support.CLIOptions{Socket: env.Socket1})
+	if doneCode != 0 || !doneRm.OK {
+		t.Fatalf("final remove after stopping both windows failed: %+v", doneRm.Error)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Fatalf("worktree dir still exists after final remove: %v", err)
+	}
+}

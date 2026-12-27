@@ -37,7 +37,13 @@ Placement has two modes (`--placement` global flag / `placement` setup option):
   window.
   Lifecycle for tagged windows: `stop` kills only that window (`kill-window`) after
   two-step confirmation and tag/generation verification; `remove` is blocked while
-  any window or session environment is running. Windows merely jumped to by path
+  any window or session environment is running unless `--close-windows` is given
+  (closes only verified target-socket windows for that workspace after token check;
+  cross-socket/dirty blockers still refuse). Known sockets that opened or were
+  observed with managed windows (`window_sockets:managed` in preferences) are
+  scanned on preflight so windows on other sockets also block remove. Worktrees on main/master branches
+  (live branch check, branch_protected) and the main worktree (is_main) can never
+  be removed by any path; stop remains allowed for them. Windows merely jumped to by path
   (`external: true` in `open` result) create no binding and are never killed by
   `stop`/`remove`. Hook events, task delivery, agent focus and RPC registration
   work for tagged window panes without session bindings.
@@ -127,7 +133,9 @@ No keymaps are created by default; no tmux or git commands run on plugin load.
 :MuxGroveStop [id]      Two-step stop with confirmation prompt. Without {id}
                         (nargs=?) opens a workspace selector first.
 :MuxGroveRemove [id]    Two-step remove with impact preview and confirmation.
-                        Without {id} opens a workspace selector first.
+                        Without {id} opens a workspace selector first. When only
+                        target-socket tmux windows block removal, prompt notes that
+                        confirming closes them and passes --close-windows.
 :MuxGroveDiff [id]      Read-only diff of current buffer vs same relative file in
                         workspace {id} (two named, syntax-highlighted `nofile`
                         readonly scratch buffers). Without {id} opens a
@@ -164,7 +172,7 @@ a request tag are dropped before invoking callbacks.
 `require("muxgrove").pick_workspace({ scope = "project", prompt = "..." }, cb)`
 `require("muxgrove").last()`
 `require("muxgrove").stop({ workspace_id = id, confirm = ..., ui_select = ... })`
-`require("muxgrove").remove({ workspace_id = id, confirm = ..., ui_select = ... })`
+`require("muxgrove").remove({ workspace_id = id, confirm = ..., ui_select = ..., close_windows = bool })`
   In `confirm(preflight, done)` return a boolean synchronously or call `done(bool)`.
   Cancel always makes zero destructive calls. `opts.workspace_id` may be omitted
   to pick interactively (`interactive = false` forces strict input validation).
@@ -218,7 +226,7 @@ Subcommands:
       [--template name] [--task text] [--task-role role] [--background]
   open [ref] [--workspace id] [--background] [--template name] [--task text] [--task-role role]
   last | focus [ref] [--role r] [--client c]
-  stop [ref] [--confirm token]      remove [ref] [--confirm token]
+  stop [ref] [--confirm token]      remove [ref] [--confirm token] [--close-windows]
   unbind [ref] [--socket path]      pin|unpin|archive|restore [ref]
   template list|preview|trust|revoke
   agent capabilities|launch|send|status|waiting|resume|resume-options|hook|hook-config

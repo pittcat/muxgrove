@@ -144,7 +144,11 @@ func (m Model) viewConfirm(w int) string {
 	}
 	if pf.Blocked {
 		b.WriteString(errStyle.Render(fitWidth(" BLOCKED: "+strings.Join(pf.Reasons, "; "), w)) + "\n")
-		b.WriteString(warnStyle.Render(fitWidth(" active environments must be stopped or worktree cleaned first.", w)) + "\n")
+		if pf.CanCloseWindows {
+			b.WriteString(warnStyle.Render(fitWidth(fmt.Sprintf(" y will close %d tmux window(s) on target socket and remove worktree.", pf.ClosableWindowCount), w)) + "\n")
+		} else {
+			b.WriteString(warnStyle.Render(fitWidth(" active environments must be stopped or worktree cleaned first.", w)) + "\n")
+		}
 	}
 	b.WriteString("\n" + fitWidth(" y: confirm    n / esc: cancel (no changes)", w) + "\n")
 	return b.String()

@@ -71,6 +71,12 @@ _muxgrove() {
         editor)
             COMPREPLY=( $(compgen -W "locate register-rpc %s" -- "$cur") )
             ;;
+        remove)
+            COMPREPLY=( $(compgen -W "--confirm --close-windows %s" -- "$cur") )
+            ;;
+        stop)
+            COMPREPLY=( $(compgen -W "--confirm %s" -- "$cur") )
+            ;;
         completion)
             COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") )
             ;;
@@ -81,7 +87,7 @@ _muxgrove() {
     return 0
 }
 complete -F _muxgrove muxgrove
-`, cmds, flags, flags, flags, flags, flags, flags)
+`, cmds, flags, flags, flags, flags, flags, flags, flags, flags)
 }
 
 func zshCompletion() string {
@@ -106,6 +112,12 @@ _muxgrove() {
         agent)
             compadd -- launch send capabilities status waiting resume resume-options hook hook-config
             ;;
+        remove)
+            compadd -- --confirm --close-windows
+            ;;
+        stop)
+            compadd -- --confirm
+            ;;
         *)
             compadd -- $_flags
             ;;
@@ -123,6 +135,10 @@ func fishCompletion() string {
 	}
 	fmt.Fprintf(&b, "complete -c muxgrove -f -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish'\n")
 	fmt.Fprintf(&b, "complete -c muxgrove -f -n '__fish_seen_subcommand_from template' -a 'list preview trust revoke'\n")
+	fmt.Fprintf(&b, "complete -c muxgrove -n '__fish_seen_subcommand_from remove' -l 'close-windows'\n")
+	for _, sub := range []string{"remove", "stop"} {
+		fmt.Fprintf(&b, "complete -c muxgrove -n '__fish_seen_subcommand_from %s' -l 'confirm' -r\n", sub)
+	}
 	for _, f := range completionGlobalFlags {
 		name := strings.TrimLeft(f, "-")
 		fmt.Fprintf(&b, "complete -c muxgrove -l '%s'\n", name)

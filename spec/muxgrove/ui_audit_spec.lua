@@ -121,6 +121,58 @@ describe("UIX-05/07: default callbacks and interactive workspace fallback", func
         assert.is_true(has_note("main worktree"))
     end)
 
+    it("remove on window-closable preflight closes windows on confirm and skips on cancel", function()
+        local calls = {}
+        client.request = function(args, cb)
+            table.insert(calls, args)
+            if not vim.tbl_contains(args, "--confirm") then
+                cb({ code = "confirmation_required" }, {
+                    blocked = true, can_close_windows = true, closable_window_count = 1,
+                    path = "/tmp/wt-win", branch = "feat/w", reasons = { "1 environment(s) still running" },
+                    confirm_token = "tok-win", git_status = {},
+                })
+            else
+                cb(nil, { removed = true, path = "/tmp/wt-win", branch = "feat/w", closed_window_count = 1 })
+            end
+        end
+
+        local prompt_text
+        mg.remove({
+            workspace_id = "ws-win",
+            ui_select = function(items, opts, cb) prompt_text = opts.prompt; cb("Cancel") end,
+        })
+        assert.is_nil(calls[2])
+        assert.truthy(prompt_text:find("will close 1 running tmux window(s)", 1, true))
+        assert.truthy(has_note("remove cancelled"))
+
+        notes = {}
+        local got
+        mg.remove({
+            workspace_id = "ws-win",
+            ui_select = function(items, opts, cb) cb("Confirm remove") end,
+        })
+        local confirm_call = calls[#calls]
+        assert.is_not_nil(confirm_call)
+        assert.truthy(vim.tbl_contains(confirm_call, "--confirm"))
+        assert.truthy(vim.tbl_contains(confirm_call, "tok-win"))
+        assert.truthy(vim.tbl_contains(confirm_call, "--close-windows"))
+        assert.truthy(has_note("Removed worktree /tmp/wt-win"))
+
+        -- Explicit close_windows option on unblocked preflight also passes flag.
+        client.request = function(args, cb)
+            table.insert(calls, args)
+            if not vim.tbl_contains(args, "--confirm") then
+                cb({ code = "confirmation_required" }, {
+                    blocked = false, path = "/tmp/wt2", branch = "b2", confirm_token = "t2", git_status = {},
+                })
+            else
+                cb(nil, { removed = true, path = "/tmp/wt2", branch = "b2" })
+            end
+        end
+        mg.remove({ workspace_id = "ws-2", close_windows = true, confirm = function(pf, done) done(true) end })
+        assert.truthy(vim.tbl_contains(calls[#calls], "--close-windows"))
+    end)
+
     it("M.stop without workspace_id picks workspace interactively and supports interactive=false", function()
         client.list = function(opts, cb) cb(nil, ws_list()) end
         local prompted, stopped_id
