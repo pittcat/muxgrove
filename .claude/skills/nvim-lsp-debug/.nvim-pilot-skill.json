@@ -1,0 +1,15 @@
+{
+  "catalog_digest": "1713ef0b3fe22cae7850d83104ac7c786cb66b8459d57f27aa9fc697309c89fa",
+  "catalog_version": "0.8.0-rc.1",
+  "content_digest": "513d22936bce2f0ec66e1fbe41a9653d777a966846f6571feb8ec49e85ed74af",
+  "files": {
+    "SKILL.md": "03cd86776b74ad4ac361db88400772436941acb49d98284b213d2adfe30dc5ce",
+    "references/connection-operations.md": "1af4b101dd6c4e793211815f9a6e88795e2fa4f9f9d8bc51ab8bef59edc94957",
+    "references/connection-safety.md": "dd24fddda2ea8a2abfe2f90d2ed78f6cbbe9c496c18f3cff4a83351028fbc792",
+    "references/lua-runtime-debug.md": "8898ac2fd3fcf083bcee383f0d5650a11dae84693a80c7be6709f728ba6cc018"
+  },
+  "files_complete": true,
+  "format": "nvim-pilot-skill-manifest/v1",
+  "git_sha": "53e571f8429f4643798690b9a0db95548d268fab",
+  "skill": "nvim-lsp-debug"
+}

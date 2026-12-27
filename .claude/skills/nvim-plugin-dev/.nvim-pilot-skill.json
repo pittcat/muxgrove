@@ -1,0 +1,27 @@
+{
+  "catalog_digest": "1713ef0b3fe22cae7850d83104ac7c786cb66b8459d57f27aa9fc697309c89fa",
+  "catalog_version": "0.8.0-rc.1",
+  "content_digest": "f07db4992fb7f94dc96e9ed2ce933370b62cf2f4ad668d665e1a39aa65697ba4",
+  "files": {
+    "SKILL.md": "a91ff4b2f42fad79905564fd8fbc32ea451d91ee1c19b05ff8bf609b1084ef0a",
+    "references/connection-operations.md": "1af4b101dd6c4e793211815f9a6e88795e2fa4f9f9d8bc51ab8bef59edc94957",
+    "references/connection-safety.md": "dd24fddda2ea8a2abfe2f90d2ed78f6cbbe9c496c18f3cff4a83351028fbc792",
+    "references/exploration.md": "75027f4ffdb100065fa7b79cdacc406f2d5fbb49d0abfc39089b6bbde72e169c",
+    "references/interaction-state.md": "13796c9b7c1b19592639f707ae221ed13472fdb4936ab89926049f5de9c29786",
+    "references/live-debug.md": "23cc61e7f0d8f2425a89dc9f0458784fdae6b747dcea5994099b2758a1f4f515",
+    "references/lua-runtime-debug.md": "8898ac2fd3fcf083bcee383f0d5650a11dae84693a80c7be6709f728ba6cc018",
+    "references/managed-development.md": "595f82ef69abe80c63ea1c8ada65525e09f066f404d9b8f0891b5333fc9f84ee",
+    "references/mini-test.md": "0c632c5ec6449edf43aa628d06bb68947a4420ee2bbb46f12c80f3065e7591fa",
+    "references/regression.md": "0d2a24387ac649ef2db1f34806a1006a910bbb82b6176f666d7f965b98a1a6bb",
+    "references/ui-automation.md": "3117350c152053a8dad6f464fa70544e244968e2d01330afe29fd6c8a8994ab7",
+    "references/ui-testing.md": "729fbf4e97589ef2cf8386dd155ce82fa3e45d819ab0454ebabacb5ab302b9b2",
+    "templates/minimal_init.lua": "fe7b739b7b07bd60ec1870a86bd1db32a98f81dc28bd2270737611e54ff22d19",
+    "templates/run_regression.lua": "16e4863d4daa89795ec914c15e0873975abb758f40b5581d321ffdd938c481e3",
+    "templates/test_plugin.lua": "d31492756635689608af5a348fb0f4e517f4b06f392a58c25e06fac49e467900",
+    "templates/test_ui.lua": "2ee3095a607679583330e212f6ded7c4b5b9769898e276c49787f740798229cc"
+  },
+  "files_complete": true,
+  "format": "nvim-pilot-skill-manifest/v1",
+  "git_sha": "53e571f8429f4643798690b9a0db95548d268fab",
+  "skill": "nvim-plugin-dev"
+}

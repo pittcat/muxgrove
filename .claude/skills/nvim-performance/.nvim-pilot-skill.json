@@ -1,0 +1,16 @@
+{
+  "catalog_digest": "1713ef0b3fe22cae7850d83104ac7c786cb66b8459d57f27aa9fc697309c89fa",
+  "catalog_version": "0.8.0-rc.1",
+  "content_digest": "040ae06ee8f105054867f19adb69778d9f7382d31af3fe0e1348d09bc70ce6e4",
+  "files": {
+    "SKILL.md": "e22e5b0df4a475fcf60d50e884d2b94b7d40e01e6561018b0866fdfa45f4baac",
+    "references/connection-operations.md": "1af4b101dd6c4e793211815f9a6e88795e2fa4f9f9d8bc51ab8bef59edc94957",
+    "references/connection-safety.md": "dd24fddda2ea8a2abfe2f90d2ed78f6cbbe9c496c18f3cff4a83351028fbc792",
+    "references/interaction-state.md": "13796c9b7c1b19592639f707ae221ed13472fdb4936ab89926049f5de9c29786",
+    "references/lua-runtime-debug.md": "8898ac2fd3fcf083bcee383f0d5650a11dae84693a80c7be6709f728ba6cc018"
+  },
+  "files_complete": true,
+  "format": "nvim-pilot-skill-manifest/v1",
+  "git_sha": "53e571f8429f4643798690b9a0db95548d268fab",
+  "skill": "nvim-performance"
+}

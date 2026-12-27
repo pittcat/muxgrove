@@ -1,0 +1,14 @@
+{
+  "catalog_digest": "1713ef0b3fe22cae7850d83104ac7c786cb66b8459d57f27aa9fc697309c89fa",
+  "catalog_version": "0.8.0-rc.1",
+  "content_digest": "6f246b76b811ff7bffeb325d36fe25ba1ee1fea3ea99c25297813a325f519dd8",
+  "files": {
+    "SKILL.md": "f069fd8d4d0b578dfdfd9d21a78ec5c9d2699e71fdd0b9c87099e094d24f3364",
+    "references/connection-operations.md": "1af4b101dd6c4e793211815f9a6e88795e2fa4f9f9d8bc51ab8bef59edc94957",
+    "references/connection-safety.md": "dd24fddda2ea8a2abfe2f90d2ed78f6cbbe9c496c18f3cff4a83351028fbc792"
+  },
+  "files_complete": true,
+  "format": "nvim-pilot-skill-manifest/v1",
+  "git_sha": "53e571f8429f4643798690b9a0db95548d268fab",
+  "skill": "nvim-context"
+}

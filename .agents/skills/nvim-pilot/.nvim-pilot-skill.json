@@ -1,0 +1,19 @@
+{
+  "catalog_digest": "1713ef0b3fe22cae7850d83104ac7c786cb66b8459d57f27aa9fc697309c89fa",
+  "catalog_version": "0.8.0-rc.1",
+  "content_digest": "e13af2e3933c0b1adf50dc13db1b58d6914f56fabd8c83cd88cf14e443e1c8db",
+  "files": {
+    "SKILL.md": "24f12136995d12923ba0853c42a0f31f4596dc7206c46f1e4c8346acadaca9f1",
+    "references/async-execution.md": "35038ce1d05fa23b6e553ed4e43fd8f6513dcf98d15dfca196405755f2f2084c",
+    "references/authorized-repair.md": "d61963364725c9f1c53a8c9362231693b82e913deaaaa4aa1037c495cc838f3f",
+    "references/connection-operations.md": "1af4b101dd6c4e793211815f9a6e88795e2fa4f9f9d8bc51ab8bef59edc94957",
+    "references/connection-safety.md": "dd24fddda2ea8a2abfe2f90d2ed78f6cbbe9c496c18f3cff4a83351028fbc792",
+    "references/interaction-state.md": "13796c9b7c1b19592639f707ae221ed13472fdb4936ab89926049f5de9c29786",
+    "references/managed-development.md": "595f82ef69abe80c63ea1c8ada65525e09f066f404d9b8f0891b5333fc9f84ee",
+    "references/ui-automation.md": "3117350c152053a8dad6f464fa70544e244968e2d01330afe29fd6c8a8994ab7"
+  },
+  "files_complete": true,
+  "format": "nvim-pilot-skill-manifest/v1",
+  "git_sha": "53e571f8429f4643798690b9a0db95548d268fab",
+  "skill": "nvim-pilot"
+}

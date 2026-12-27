@@ -1,0 +1,15 @@
+{
+  "catalog_digest": "1713ef0b3fe22cae7850d83104ac7c786cb66b8459d57f27aa9fc697309c89fa",
+  "catalog_version": "0.8.0-rc.1",
+  "content_digest": "9327ae8a989178be1a73bf65677e5f1dc3f9303d4b61774f5b1eb36b2da67be5",
+  "files": {
+    "SKILL.md": "d9e6a42d8b412d164d28a05bfbc68b1fe736964efce5541dd51a454223eeae28",
+    "lint_rules.py": "1537e992818eb709b5b3662b090c75e4e06e27afc45cb70ae1f60a97729feaa7",
+    "references/connection-operations.md": "1af4b101dd6c4e793211815f9a6e88795e2fa4f9f9d8bc51ab8bef59edc94957",
+    "references/connection-safety.md": "dd24fddda2ea8a2abfe2f90d2ed78f6cbbe9c496c18f3cff4a83351028fbc792"
+  },
+  "files_complete": true,
+  "format": "nvim-pilot-skill-manifest/v1",
+  "git_sha": "53e571f8429f4643798690b9a0db95548d268fab",
+  "skill": "rewrite-unsafe-nvim-lua"
+}
