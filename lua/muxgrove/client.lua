@@ -302,6 +302,31 @@ function M.last(opts, cb)
     M.request(args, cb, { socket = opts.socket, placement = opts.placement, timeout = opts.timeout })
 end
 
+function M.focus(opts, cb)
+    opts = opts or {}
+    local args = { "focus" }
+    if opts.window_id and opts.window_id ~= "" then
+        vim.list_extend(args, { "--window", opts.window_id })
+    end
+    if opts.pane_id and opts.pane_id ~= "" then
+        vim.list_extend(args, { "--pane", opts.pane_id })
+    end
+    if opts.workspace_id and opts.workspace_id ~= "" and not (opts.window_id and opts.window_id ~= "") and not (opts.pane_id and opts.pane_id ~= "") then
+        table.insert(args, opts.workspace_id)
+    end
+    if opts.role and opts.role ~= "" then
+        vim.list_extend(args, { "--role", opts.role })
+    end
+    M.request(args, cb, { tag = opts.tag, placement = opts.placement, socket = opts.socket, timeout = opts.timeout, client = opts.client })
+end
+
+function M.windows(opts, cb)
+    opts = opts or {}
+    local scope = opts.scope or "global"
+    if scope == "project" then scope = "local" end
+    M.request({ "windows", "--scope", scope }, cb, { tag = opts.tag, socket = opts.socket, placement = opts.placement, timeout = opts.timeout, cwd = opts.cwd })
+end
+
 function M.create(opts, cb)
     opts = opts or {}
     local args = { "new" }

@@ -447,6 +447,7 @@ func registerOpenHandlers(m map[string]HandlerFunc) {
 	m["open"] = handleOpen
 	m["last"] = handleLast
 	m["focus"] = handleFocus
+	m["windows"] = handleWindows
 }
 
 func handleOpen(ctx context.Context, inv *Invocation) (any, []string, error) {
@@ -592,7 +593,7 @@ func liveVisitLevels(ctx context.Context, tc *tmux.Client, src, sess, win, pane 
 }
 
 func handleFocus(ctx context.Context, inv *Invocation) (any, []string, error) {
-	var ref, role string
+	var ref, role, winFlag, paneFlag string
 	for i := 0; i < len(inv.Args); i++ {
 		switch inv.Args[i] {
 		case "--client":
@@ -610,6 +611,16 @@ func handleFocus(ctx context.Context, inv *Invocation) (any, []string, error) {
 				i++
 				ref = inv.Args[i]
 			}
+		case "--window":
+			if i+1 < len(inv.Args) {
+				i++
+				winFlag = inv.Args[i]
+			}
+		case "--pane":
+			if i+1 < len(inv.Args) {
+				i++
+				paneFlag = inv.Args[i]
+			}
 		default:
 			if ref == "" {
 				ref = inv.Args[i]
@@ -621,11 +632,74 @@ func handleFocus(ctx context.Context, inv *Invocation) (any, []string, error) {
 		return nil, nil, err
 	}
 	defer st.Close()
+
+	if winFlag != "" || paneFlag != "" {
+		tc := tmux.NewClient(inv.Ctx.Socket, inv.Ctx.Env)
+		targetWin := winFlag
+		targetPane := paneFlag
+		if targetWin != "" {
+			if !tc.TargetExists(ctx, "window", targetWin) {
+				return nil, nil, cli.NewError(cli.CodeNotFound, "target window no longer exists on socket", cli.ExitInvalid)
+			}
+			if targetPane == "" {
+				wp, werr := tmux.ListPanesInWindow(ctx, tc, targetWin)
+				if werr != nil || len(wp) == 0 {
+					return nil, nil, cli.NewError(cli.CodeNotFound, "target window has no panes on socket", cli.ExitInvalid)
+				}
+				bestIdx := -1
+				for idx, p := range wp {
+					if p.Dead {
+						continue
+					}
+					if bestIdx == -1 || paneEditorScore(p) > paneEditorScore(wp[bestIdx]) {
+						bestIdx = idx
+					}
+				}
+				if bestIdx == -1 {
+					return nil, nil, cli.NewError(cli.CodeNotFound, "target window has no live pane", cli.ExitInvalid)
+				}
+				targetPane = wp[bestIdx].ID
+			}
+		}
+		if targetPane == "" || !tc.TargetExists(ctx, "pane", targetPane) {
+			return nil, nil, cli.NewError(cli.CodeNotFound, "target pane no longer exists on socket", cli.ExitInvalid)
+		}
+		sessOut, serr := tc.RunChecked(ctx, "display-message", "-p", "-t", targetPane, "#{session_id}\t#{window_id}")
+		if serr != nil {
+			return nil, nil, cli.NewError(cli.CodeInternal, "cannot resolve target session: "+serr.Error(), cli.ExitInternal)
+		}
+		parts := strings.Split(strings.TrimRight(sessOut, "\r\n"), "\t")
+		targetSess := parts[0]
+		if targetWin == "" && len(parts) > 1 {
+			targetWin = strings.TrimSpace(parts[1])
+		}
+		f := performFocus(ctx, inv.Ctx, tc, st, "", targetSess, targetPane, false, true)
+		if f.Status != "switched" {
+			return map[string]any{"focus": f}, nil, cli.NewError(cli.CodeConflict, f.Reason, cli.ExitConflict)
+		}
+		return map[string]any{"focus": f, "session_id": targetSess, "window_id": targetWin, "pane_id": targetPane}, nil, nil
+	}
 	ws, err := inv.Service.ResolveWorkspace(ctx, st, inv.Service.Git(inv.Ctx), inv.Ctx, ref)
 	if err != nil {
 		return nil, nil, err
 	}
 	tc := tmux.NewClient(inv.Ctx.Socket, inv.Ctx.Env)
+	// Focus an existing window by worktree path reuse without tagging it or creating bindings,
+	// so external windows stay outside stop/remove lifecycle ownership.
+	tryPathReuse := func() (any, bool, error) {
+		pt, perr := findPathReuseWindow(ctx, tc, ws.Path)
+		if perr != nil {
+			return nil, false, perr
+		}
+		if pt == nil {
+			return nil, false, nil
+		}
+		f := performFocus(ctx, inv.Ctx, tc, st, ws.WorkspaceID, pt.SessionID, pt.PaneID, false, true)
+		if f.Status != "switched" {
+			return map[string]any{"focus": f}, true, cli.NewError(cli.CodeConflict, f.Reason, cli.ExitConflict)
+		}
+		return map[string]any{"focus": f, "session_id": pt.SessionID, "window_id": pt.WindowID, "pane_id": pt.PaneID, "external": true}, true, nil
+	}
 	binding, err := st.GetBinding(ctx, ws.WorkspaceID, inv.Ctx.Socket)
 	if err != nil || binding == nil {
 		if winEnv, werr := tmux.ResolveWindowEnvironment(ctx, tc, ws.WorkspaceID); werr == nil && winEnv != nil {
@@ -644,7 +718,10 @@ func handleFocus(ctx context.Context, inv *Invocation) (any, []string, error) {
 			}
 			return map[string]any{"focus": f, "session_id": winEnv.SessionID, "window_id": winEnv.WindowID, "pane_id": paneID}, nil, nil
 		}
-		return nil, nil, cli.NewError(cli.CodeNotFound, "workspace has no binding on this socket; open it first", cli.ExitInvalid)
+		if res, ok, perr := tryPathReuse(); ok {
+			return res, nil, perr
+		}
+		return nil, nil, cli.NewError(cli.CodeNotFound, "workspace has no running window or binding on this socket; open it first", cli.ExitInvalid)
 	}
 	sessions, err := tmux.ListManagedSessions(ctx, tc)
 	if err != nil {
@@ -655,6 +732,9 @@ func handleFocus(ctx context.Context, inv *Invocation) (any, []string, error) {
 		return nil, nil, cli.NewError(cli.CodeConflict, reason, cli.ExitConflict)
 	}
 	if !live {
+		if res, ok, perr := tryPathReuse(); ok {
+			return res, nil, perr
+		}
 		return nil, nil, cli.NewError(cli.CodeNotFound, "workspace session is not running on this socket", cli.ExitInvalid)
 	}
 	panes, err := tmux.ListPanes(ctx, tc, binding.SessionID)
@@ -733,6 +813,34 @@ func enrichListRunning(ctx context.Context, cctx *cli.Context, st *store.Store, 
 		if running && !ws.Archived {
 			ws.Running = true
 			ws.State = "running"
+		}
+	}
+
+	// Jump candidates include already-open windows matched by worktree path even when they
+	// are external (untagged, no session binding); focus() resolves them via findPathReuseWindow.
+	tcc := tmux.NewClient(cctx.Socket, cctx.Env)
+	openCWDs := []string{}
+	if panes, err := tmux.ListPanes(ctx, tcc, ""); err == nil {
+		for _, p := range panes {
+			if !p.Dead && p.CWD != "" {
+				openCWDs = append(openCWDs, p.CWD)
+			}
+		}
+	}
+	for i := range items {
+		ws := &items[i]
+		if ws.Running {
+			ws.Jumpable = true
+			continue
+		}
+		if ws.Archived || !ws.Available || ws.Path == "" {
+			continue
+		}
+		for _, cwd := range openCWDs {
+			if pathWithinRoot(cwd, ws.Path) {
+				ws.Jumpable = true
+				break
+			}
 		}
 	}
 }

@@ -107,7 +107,16 @@ Neovim setup (optional; defaults work without it): >
     -- ui_select = nil,    -- optional custom vim.ui.select-like fn for menus/confirmations
     -- ui_input = nil,     -- optional custom vim.ui.input-like fn for prompts
     -- new_background = nil, -- optional default for picker "New worktree" open policy
+    -- auto_register = true, -- after VimEnter (async, once), validate cwd as a git repo and run
+                            -- `project add` (idempotent upsert of project + worktrees in SQLite).
+                            -- Non-git cwd is skipped silently (no notify, no DB row); only writes
+                            -- MuxGrove DB, never touches tmux windows/sessions or focus.
   })
+
+After setup, auto-register runs `project add` in the background. Inspect last result with
+`require("muxgrove").auto_register_status()` (`{ ok, project_id?, worktree_count?, code?, message? }`),
+or trigger manually via `require("muxgrove").auto_register(cb)`. `auto_register` only runs
+in `M.setup()`; `plugin/muxgrove.lua` itself still only registers commands on load.
 <
 If your fzf-lua setup loads the `hide` profile (e.g. `fzf-vim` profile), configure
 `no_hide = true` (top-level or under `defaults`) in `fzf-lua.setup()` so `<Esc>`
@@ -119,8 +128,33 @@ No keymaps are created by default; no tmux or git commands run on plugin load.
 ==============================================================================
 3. Neovim commands                                            *muxgrove-commands*
 
-:MuxGrove [global]      Open async picker (current project or global scope).
-:MuxGroveGlobal         Open picker in global scope.
+List vs Jump scopes:
+  List shows ALL worktrees (open or closed) for management/opening; Jump lists ONLY
+  already-open environments on this socket and focuses them via `focus`. Open
+  environments include live MuxGrove session bindings, MuxGrove-tagged windows, AND
+  existing tmux windows/panes whose cwd is inside the worktree (external path-matched
+  windows are focused without being tagged or bound, so `stop`/`remove` never kill
+  them; `list` marks these `jumpable: true`). Jump never creates a worktree or starts
+  a new environment. Jump titles/prompts show `Local` / `Global` explicitly and
+  support `<C-x>` (or toggle_scope) to switch scope.
+
+:MuxGrove [local|global] Open async List picker (Local = current project, default;
+                        `global` = all projects; kept as Local List alias).
+:MuxGroveGlobal         List all worktrees across projects (Global List alias).
+:MuxGroveList [local|global]
+                        Explicit List command (default local; `global` for all projects).
+:MuxGroveLocalList      List all worktrees in current project (Local List).
+:MuxGroveGlobalList     List all worktrees across projects (Global List). First
+                        registers unregistered git projects that have a running
+                        Neovim pane on the current socket, then queries once.
+:MuxGroveJump [local|global]
+                        Jump between live tmux windows with a running Neovim pane
+                        (default local = current project; `global` = all projects).
+                        Lists via `muxgrove windows` (DB-independent, non-git
+                        windows included) and focuses via `focus --window <id>`
+                        (never opens or creates windows; stale targets fail).
+:MuxGroveLocalJump      Local Jump (live Neovim windows of current project).
+:MuxGroveGlobalJump     Global Jump (all live Neovim windows on this socket).
 :MuxGroveNew [branch]   Unified interactive create flow: branch (skipped when
                         given), optional start point, template (Default + builtins
                         + project/user custom TOML templates), optional task
@@ -171,6 +205,8 @@ a request tag are dropped before invoking callbacks.
   `interactive = false` to skip remaining prompts and use given fields).
 `require("muxgrove").pick_workspace({ scope = "project", prompt = "..." }, cb)`
 `require("muxgrove").last()`
+`require("muxgrove").focus({ workspace_id = id }, cb)`   Focus running window/session only (never creates).
+`require("muxgrove").jump({ scope = "local"|"global" })` Running-only jump picker (`focus`, never opens).
 `require("muxgrove").stop({ workspace_id = id, confirm = ..., ui_select = ... })`
 `require("muxgrove").remove({ workspace_id = id, confirm = ..., ui_select = ..., close_windows = bool })`
   In `confirm(preflight, done)` return a boolean synchronously or call `done(bool)`.
@@ -225,7 +261,8 @@ Subcommands:
   new [branch] [--new | --checkout b] [--start ref] [--path dir] [--project ref]
       [--template name] [--task text] [--task-role role] [--background]
   open [ref] [--workspace id] [--background] [--template name] [--task text] [--task-role role]
-  last | focus [ref] [--role r] [--client c]
+  last | focus [ref] [--role r] [--client c] | focus --window id [--pane id]
+  windows [--scope local|global]
   stop [ref] [--confirm token]      remove [ref] [--confirm token] [--close-windows]
   unbind [ref] [--socket path]      pin|unpin|archive|restore [ref]
   template list|preview|trust|revoke

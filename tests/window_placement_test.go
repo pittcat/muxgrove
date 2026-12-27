@@ -433,3 +433,81 @@ func TestRemoveTracksWindowSocketsAcrossServers(t *testing.T) {
 		t.Fatalf("worktree dir still exists after final remove: %v", err)
 	}
 }
+
+func TestJumpAndFocusPathMatchedUntaggedWindow(t *testing.T) {
+	env := support.NewEnv(t)
+	repo := env.NewRepo("jumpable-plain-repo")
+	env.RunCLI(t, []string{"project", "add", repo}, support.CLIOptions{WorkDir: repo})
+	wsID := workspaceIDByPath(t, env, repo)
+
+	// Plain external tmux window in worktree cwd: no muxgrove tag, no DB session binding.
+	env.MustTmux(env.Socket1, "new-session", "-d", "-s", "plainproj", "-c", repo, "sleep 600")
+	plainWin := strings.TrimSpace(env.MustTmux(env.Socket1, "list-windows", "-t", "plainproj", "-F", "#{window_id}"))
+	if tag := strings.TrimSpace(env.MustTmux(env.Socket1, "show-option", "-w", "-t", plainWin, "-qv", "@muxgrove_window_workspace")); tag != "" {
+		t.Fatalf("precondition failed: window unexpectedly tagged: %q", tag)
+	}
+
+	// list must expose it as jumpable even though managed Running is false.
+	lr, lcode, _ := env.RunCLI(t, []string{"list", "--global"}, support.CLIOptions{Socket: env.Socket1})
+	if lcode != 0 || !lr.OK {
+		t.Fatalf("list --global failed: %+v", lr.Error)
+	}
+	lb, _ := json.Marshal(lr.Result)
+	var lres struct {
+		Workspaces []struct {
+			WorkspaceID string `json:"workspace_id"`
+			Running     bool   `json:"running"`
+			Jumpable    bool   `json:"jumpable"`
+		} `json:"workspaces"`
+	}
+	if err := json.Unmarshal(lb, &lres); err != nil {
+		t.Fatal(err)
+	}
+	foundJumpable, foundRunning := false, false
+	for _, w := range lres.Workspaces {
+		if w.WorkspaceID == wsID {
+			foundJumpable = w.Jumpable
+			foundRunning = w.Running
+		}
+	}
+	if !foundJumpable {
+		t.Fatalf("path-matched external window not marked jumpable: %+v", lres.Workspaces)
+	}
+	_ = foundRunning
+
+	// focus via CLI switches a control client to that window.
+	env.MustTmux(env.Socket1, "new-session", "-d", "-s", "hubjump", "-c", env.Root, "sleep 600")
+	hubSess := strings.TrimSpace(env.MustTmux(env.Socket1, "display-message", "-p", "-t", "hubjump", "#{session_id}"))
+	cc := env.NewControlClient(env.Socket1, hubSess)
+
+	fr, fcode, _ := env.RunCLI(t, []string{"focus", wsID, "--client", cc.Name}, support.CLIOptions{Socket: env.Socket1})
+	if fcode != 0 || !fr.OK {
+		t.Fatalf("focus failed for path-matched window: code=%d err=%+v", fcode, fr.Error)
+	}
+	if got := support.ClientWindow(env, env.Socket1, cc.Name); got != plainWin {
+		t.Fatalf("client did not switch to path-matched window: got %s want %s", got, plainWin)
+	}
+	if tag := strings.TrimSpace(env.MustTmux(env.Socket1, "show-option", "-w", "-t", plainWin, "-qv", "@muxgrove_window_workspace")); tag != "" {
+		t.Fatalf("focus tagged external window (%q): must stay untagged for stop/remove safety", tag)
+	}
+
+	// stop preflight on this workspace must still report not running (external window protected from stop/remove).
+	sp, _, _ := env.RunCLI(t, []string{"stop", wsID}, support.CLIOptions{Socket: env.Socket1})
+	psp := preflightFromEnv(t, sp)
+	if !psp.Blocked || psp.TargetEnvironment != nil {
+		t.Fatalf("external window became stoppable after focus: %+v", psp)
+	}
+
+	// Non-existent environment: focus must fail without creating any session/window.
+	wtOff := filepath.Join(env.Root, "wt-never-opened")
+	support.Git(repo, env.BaseEnv(), "worktree", "add", "-q", wtOff, "-b", "feat/never-open")
+	wsOff := workspaceIDByPath(t, env, wtOff)
+	sessBefore := countTmuxSessions(env)
+	fOff, fOffCode, _ := env.RunCLI(t, []string{"focus", wsOff, "--client", cc.Name}, support.CLIOptions{Socket: env.Socket1})
+	if fOffCode == 0 || fOff.OK {
+		t.Fatalf("focus unexpectedly succeeded for never-opened worktree: %+v", fOff)
+	}
+	if countTmuxSessions(env) != sessBefore {
+		t.Fatalf("failed focus created a tmux session")
+	}
+}

@@ -117,6 +117,8 @@ automatically (no global `PATH` change needed):
                               -- "session" (default when omitted): dedicated session per worktree
       -- socket = nil,      -- default: --socket, else caller TMUX socket, else private socket
       -- state_dir = nil,   -- default: $XDG_DATA_HOME/muxgrove or ~/.local/share/muxgrove
+      -- auto_register = true, -- after VimEnter, validate cwd as git repo and auto `project add`
+                              -- (DB-only upsert, never touches tmux windows or focus; non-git skipped silently)
     })
   end,
 }
@@ -276,10 +278,25 @@ conflicts become `unknown`.
 
 ## Neovim plugin highlights
 
-- `:MuxGrove`, `:MuxGroveGlobal`, `:MuxGroveNew [branch]` (unified create flow: branch,
-  start point, template, optional task prompt, then open), `:MuxGroveLast`,
-  `:MuxGroveActions`, `:MuxGroveWaiting`, `:MuxGroveDiff [id]`, `:MuxGroveStop [id]`,
-  `:MuxGroveRemove [id]`. Omitting `<id>` opens an interactive workspace selector;
+- List vs Jump scopes: **List** shows all git worktrees (open and offline, from the
+  project/worktree registry) for management/opening; Global List (`list --global`)
+  first registers any unregistered git projects that currently have an Neovim tmux
+  pane on the socket and syncs worktrees, then queries once so the first render is
+  already complete (shell-only panes are not auto-registered). **Jump** reads live tmux windows
+  directly (only windows with a running Neovim pane; **no DB registration needed, works
+  for non-git directory windows too**): Local filters to windows of the current project
+  (same git common dir or cwd subtree), Global lists all candidate windows; selecting a
+  window calls `focus --window <id>` to `switch-client` by stable window ID (never tags,
+  writes bindings or creates windows; stale target fails cleanly without spawning).
+  CLI equivalents: read-only `muxgrove windows [--scope local|global]` and
+  `muxgrove focus --window <id> [--pane <id>]`. List commands: `:MuxGrove [local|global]`, `:MuxGroveList [local|global]`,
+  `:MuxGroveLocalList`, `:MuxGroveGlobalList`, `:MuxGroveGlobal`. Jump commands:
+  `:MuxGroveJump [local|global]`, `:MuxGroveLocalJump`, `:MuxGroveGlobalJump` (jump
+  titles show `Local`/`Global` and support `<C-x>` to toggle scope). Also
+  `:MuxGroveNew [branch]` (unified create flow: branch, start point, template,
+  optional task prompt, then open), `:MuxGroveLast`, `:MuxGroveActions`,
+  `:MuxGroveWaiting`, `:MuxGroveDiff [id]`, `:MuxGroveStop [id]`, `:MuxGroveRemove [id]`.
+  Omitting `<id>` opens an interactive workspace selector;
   errors, preflight blocks, cancels and completions all notify via `vim.notify`.
 - Picker adapters: built-in `vim.ui.select` (zero third-party Lua dependencies), Snacks
   (preview disabled via `select` preset + no-op previewer, highlight-formatted rows),

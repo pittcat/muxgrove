@@ -11,7 +11,7 @@ import (
 var completionTopCommands = []string{
 	"project", "list", "status", "new", "open", "last", "focus", "stop", "remove",
 	"pin", "unpin", "archive", "restore", "unbind", "template", "agent", "editor",
-	"doctor", "version", "completion", "pick", "popup", "hook",
+	"doctor", "version", "completion", "pick", "popup", "hook", "windows",
 }
 
 var completionGlobalFlags = []string{

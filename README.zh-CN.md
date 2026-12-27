@@ -96,6 +96,8 @@ require("muxgrove").setup({
                           -- "session"（省略默认）：每个工作树独立 session
   -- socket = nil,      -- socket 省略时按上述规则解析
   -- state_dir = nil,   -- 默认 $XDG_DATA_HOME/muxgrove 或 ~/.local/share/muxgrove
+  -- auto_register = true, -- nvim 启动（VimEnter 后）异步做 git 校验并自动 `project add` 入库
+                          -- （仅幂等写项目表+worktree 表，不动任何 tmux 窗口/session/焦点；非 git 目录静默跳过，不写库不报错）
 })
 ```
 
@@ -210,10 +212,8 @@ muxgrove template trust --project <project-id> --json
 
 ## Neovim 插件要点
 
-- 命令：`:MuxGrove`、`:MuxGroveGlobal`、`:MuxGroveNew [branch]`（统一新建流程：分支名、起点、模板选择
-  （内置 + 项目/用户自定义 TOML 模板）、可选初始任务输入，随后打开）、`:MuxGroveLast`、
-  `:MuxGroveActions`、`:MuxGroveWaiting`、`:MuxGroveDiff [id]`、`:MuxGroveStop [id]`、`:MuxGroveRemove [id]`。
-  三个子命令省略 `<id>` 时先弹工作区选择器；预检失败、参数错误、取消和成功均有 `vim.notify` 明确反馈。
+- 命令（区分 Local 当前项目 / Global 跨项目，以及 List / Jump）：**List** 列出全部 git worktree（含未打开，来自项目/worktree 注册表）供管理与打开（Global List `list --global` 在查库前先同步注册当前 socket 上跑着 Neovim 的未登记 git 项目并同步 worktree，纯 shell 窗口不自动入库，首次返回即完整快照）：`:MuxGrove [local|global]`、`:MuxGroveList [local|global]`、`:MuxGroveLocalList`、`:MuxGroveGlobalList`、`:MuxGroveGlobal`；**Jump** 直接读当前 tmux socket **实时窗口列表**（只列跑着 Neovim 的窗口，**不依赖数据库注册表、非 git 目录窗口也能跳**），Local 过滤当前项目（同 git common dir 或 cwd 子树）的窗口，Global 列出全部候选窗口；选中后走 `focus --window <id>` 直接按窗口 ID `switch-client` 聚焦（不打标签、不写绑定、不新建窗口；窗口已消失则报错不重建）：`:MuxGroveJump [local|global]`、`:MuxGroveLocalJump`、`:MuxGroveGlobalJump`（Jump 标题显式标 Local/Global，支持 `<C-x>` 切范围）。CLI 对应只读命令 `muxgrove windows [--scope local|global]` 与 `muxgrove focus --window <id> [--pane <id>]`。另有 `:MuxGroveNew [branch]`（统一新建流程：分支名、起点、模板选择（内置 + 项目/用户自定义 TOML 模板）、可选初始任务输入，随后打开）、`:MuxGroveLast`、`:MuxGroveActions`、`:MuxGroveWaiting`、`:MuxGroveDiff [id]`、`:MuxGroveStop [id]`、`:MuxGroveRemove [id]`。
+  子命令省略 `<id>` 时先弹工作区选择器；预检失败、参数错误、取消和成功均有 `vim.notify` 明确反馈。
 - 选择器支持内置 `vim.ui.select`、Snacks（关闭文件预览窗、分段高亮格式化）与 fzf-lua（窗口标题、快捷键
   header、对齐列与缩短路径、`[action]` 前缀分组、`no_hide = true`）；fzf-lua 主选择器快捷键：`enter`/`ctrl-o`
   前台打开、`ctrl-b` 后台打开、`ctrl-p` 置顶、`ctrl-s` 停止、`ctrl-d` 删除、`ctrl-f` diff、`ctrl-a` 动作菜单、

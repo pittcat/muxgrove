@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strconv"
 
 	"muxgrove/internal/cli"
+	"muxgrove/internal/git"
 	"muxgrove/internal/store"
 )
 
@@ -23,6 +25,7 @@ type WorkspaceItem struct {
 	UnavailableReason string `json:"unavailable_reason,omitempty"`
 	State             string `json:"state"`
 	Running           bool   `json:"running"`
+	Jumpable          bool   `json:"jumpable,omitempty"`
 }
 
 type ListResult struct {
@@ -229,6 +232,59 @@ func resolveProject(ctx context.Context, st *store.Store, inv *Invocation, ref s
 	return p, nil
 }
 
+func ensureLiveNvimProjectsRegistered(ctx context.Context, svc *Service, st *store.Store, g *git.Git, cctx *cli.Context, warnings *[]string) {
+	if cctx.Socket == "" {
+		return
+	}
+	existing, err := st.ListProjects(ctx)
+	if err != nil {
+		return
+	}
+	knownCommon := make(map[string]bool, len(existing))
+	for _, p := range existing {
+		if p.CommonDir != "" {
+			knownCommon[p.CommonDir] = true
+		}
+	}
+	cwds := liveNvimPaneCWDs(ctx, cctx.Socket, cctx.Env)
+	var candidates []string
+	seenDir := map[string]bool{}
+	for _, cwd := range cwds {
+		if cwd == "" || seenDir[cwd] {
+			continue
+		}
+		seenDir[cwd] = true
+		covered := false
+		for _, p := range existing {
+			if p.RootDir != "" && pathWithinRoot(cwd, p.RootDir) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			candidates = append(candidates, cwd)
+		}
+	}
+	if len(candidates) == 0 {
+		return
+	}
+	infos := resolveWindowGitInfoParallel(ctx, g, candidates)
+	var newCwds []string
+	for _, cwd := range candidates {
+		info := infos[cwd]
+		if info.isGit && info.common != "" && !knownCommon[info.common] {
+			knownCommon[info.common] = true
+			newCwds = append(newCwds, cwd)
+		}
+	}
+	sort.Strings(newCwds)
+	for _, cwd := range newCwds {
+		if _, _, err := svc.RegisterRepo(ctx, st, g, cwd); err != nil {
+			*warnings = append(*warnings, fmt.Sprintf("auto-register %s: %v", cwd, err))
+		}
+	}
+}
+
 func handleList(ctx context.Context, inv *Invocation) (any, []string, error) {
 	var projectRef string
 	global := false
@@ -281,6 +337,10 @@ func handleList(ctx context.Context, inv *Invocation) (any, []string, error) {
 		} else {
 			res.Scope = "global"
 		}
+	}
+
+	if res.Scope == "global" && !onlyArchived && !waitingOnly {
+		ensureLiveNvimProjectsRegistered(ctx, inv.Service, st, g, inv.Ctx, &warnings)
 	}
 
 	projects, err := st.ListProjects(ctx)

@@ -20,13 +20,39 @@ if vim.env.TMUX and vim.env.TMUX_PANE then
 end
 
 cmd("MuxGrove", function(args)
-    local scope = (args and args.args == "global") and "global" or nil
+    local scope = (args and args.args == "global") and "global" or "project"
     require("muxgrove").pick({ scope = scope })
-end, { nargs = "?", complete = function() return { "global" } end })
+end, { nargs = "?", complete = function() return { "local", "global" } end })
 
 cmd("MuxGroveGlobal", function()
     require("muxgrove").pick({ scope = "global" })
 end)
+
+cmd("MuxGroveList", function(args)
+    local scope = (args and args.args == "global") and "global" or "project"
+    require("muxgrove").pick({ scope = scope })
+end, { nargs = "?", complete = function() return { "local", "global" } end })
+
+cmd("MuxGroveLocalList", function()
+    require("muxgrove").pick({ scope = "project" })
+end, { nargs = 0 })
+
+cmd("MuxGroveGlobalList", function()
+    require("muxgrove").pick({ scope = "global" })
+end, { nargs = 0 })
+
+cmd("MuxGroveJump", function(args)
+    local scope = (args and args.args == "global") and "global" or "local"
+    require("muxgrove").jump({ scope = scope })
+end, { nargs = "?", complete = function() return { "local", "global" } end })
+
+cmd("MuxGroveLocalJump", function()
+    require("muxgrove").jump({ scope = "local" })
+end, { nargs = 0 })
+
+cmd("MuxGroveGlobalJump", function()
+    require("muxgrove").jump({ scope = "global" })
+end, { nargs = 0 })
 
 cmd("MuxGroveLast", function()
     require("muxgrove").last()

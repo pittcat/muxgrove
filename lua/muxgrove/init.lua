@@ -5,17 +5,52 @@ local M = {}
 
 local state = {
     setup_done = false,
+    auto_register_done = false,
+    auto_register_status = nil,
     opts = {
         binary = "muxgrove",
         picker = "auto",
         placement = nil, -- "window" or "session" (nil leaves CLI default session placement)
+        auto_register = true,
     },
 }
+
+function M.auto_register_status()
+    return vim.deepcopy(state.auto_register_status)
+end
+
+---Validate cwd as a git repository and register project + worktrees (idempotent upsert, DB-only).
+function M.auto_register(cb)
+    local cwd = vim.fn.getcwd()
+    client.project_add(cwd, function(err, res)
+        if err then
+            state.auto_register_status = { ok = false, code = err.code or "error", message = err.message or tostring(err) }
+        else
+            state.auto_register_status = {
+                ok = true,
+                project_id = (type(res) == "table" and type(res.project) == "table") and res.project.project_id or nil,
+                worktree_count = type(res) == "table" and res.worktree_count or nil,
+            }
+        end
+        if cb then cb(err, res) end
+    end)
+end
 
 function M.setup(opts)
     state.opts = vim.tbl_deep_extend("force", state.opts, opts or {})
     state.setup_done = true
     client.setup(state.opts)
+    if state.opts.auto_register ~= false and not state.auto_register_done then
+        state.auto_register_done = true
+        local kick = function()
+            vim.schedule(function() M.auto_register() end)
+        end
+        if vim.v.vim_did_enter == 1 then
+            kick()
+        else
+            vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = kick })
+        end
+    end
     return M
 end
 
@@ -117,6 +152,17 @@ function M.last(opts, cb)
         end
     end
     client.last(opts or {}, cb)
+end
+
+---Focus an already-running worktree environment on the current socket (never creates or opens).
+function M.focus(opts, cb)
+    opts = opts or {}
+    cb = cb or function(err)
+        if err then
+            notify("focus failed: " .. (err.message or tostring(err)), vim.log.levels.WARN)
+        end
+    end
+    client.focus(opts, cb)
 end
 
 function M.trust_project(project_id, cb)
@@ -361,6 +407,26 @@ function M.pick(opts)
     opts.ui_select = opts.ui_select or state.opts.ui_select
     opts.ui_input = opts.ui_input or state.opts.ui_input
     return require("muxgrove.picker").open(opts)
+end
+
+---Jump between already-open worktree environments (bound, tagged, or path-matched windows) via focus; never creates environments.
+---opts.scope: "local" (current project, default) or "global" (all projects).
+function M.jump(opts, cb)
+    opts = vim.tbl_extend("force", {}, opts or {})
+    local scope = opts.scope or "local"
+    if scope == "local" then scope = "project" end
+    return require("muxgrove.picker").open({
+        mode = "jump",
+        scope = scope,
+        adapter = opts.adapter or state.opts.picker,
+        ui_select = opts.ui_select or state.opts.ui_select,
+        ui_input = opts.ui_input or state.opts.ui_input,
+        socket = opts.socket,
+        placement = opts.placement,
+        client = opts.client,
+        cwd = opts.cwd,
+        on_done = opts.on_done or cb,
+    })
 end
 
 function M.new(opts, cb)

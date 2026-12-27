@@ -69,6 +69,9 @@ function M.short_path(path, max_len)
 end
 
 local function proj_branch(e)
+    if e.is_git == false then
+        return tostring(e.project_name or e.window_name or e.cwd or "")
+    end
     local proj = e.project_alias or e.project_name or ""
     return proj .. ":" .. (e.branch or "")
 end
@@ -164,6 +167,8 @@ function Session.new(opts)
     self._seq = session_seq
     self.opts = opts
     self.scope = opts.scope or "project"
+    if self.scope == "local" then self.scope = "project" end
+    self.mode = (opts.mode == "jump") and "jump" or "list"
     self.closed = false
     self.gen = 0
     self.items = {}
@@ -235,6 +240,18 @@ function Session:build_entries(list_result)
         table.insert(entries, entry)
         id_map[w.workspace_id] = entry
     end
+    if self.mode == "jump" then
+        local jump_entries = {}
+        local run_id_map = {}
+        for _, e in ipairs(entries) do
+            if e.jumpable == true or e.running == true or e.state == "running" then
+                local item_entry = vim.tbl_extend("force", e, { state = "running" })
+                table.insert(jump_entries, item_entry)
+                run_id_map[e.workspace_id] = item_entry
+            end
+        end
+        return jump_entries, run_id_map
+    end
     local scope_label = (self.scope == "global") and "Switch to current project scope" or "Switch to global search"
     local pseudo = {
         { _kind = "action", _action = "toggle_scope", label = scope_label },
@@ -265,18 +282,29 @@ function Session:refresh(opts, cb)
     end
     self.gen = self.gen + 1
     local my_gen = self.gen
-    client.list({ scope = self.scope, tag = "muxgrove:picker:" .. self._seq }, function(err, res)
+    local fetch = (self.mode == "jump") and client.windows or client.list
+    fetch({ scope = self.scope, tag = "muxgrove:picker:" .. self._seq, socket = self.opts.socket, cwd = self.opts.cwd }, function(err, res)
         if self.closed or my_gen ~= self.gen then
             return -- stale or closed: never replace items or open picker
         end
+        self.effective_scope = (type(res) == "table" and type(res.scope) == "string" and res.scope ~= "") and res.scope or self.scope
         if err then
             self.notify("list failed: " .. (err.message or tostring(err)), vim.log.levels.ERROR)
             if cb then cb(err) end
             return
         end
-        local entries, id_map = self:build_entries(res)
-        self.items = entries
-        self.id_map = id_map
+        if self.mode == "jump" then
+            local entries = {}
+            for _, w in ipairs((type(res) == "table" and res.windows) or {}) do
+                table.insert(entries, vim.tbl_extend("force", w, { _kind = "workspace", state = "running" }))
+            end
+            self.items = entries
+            self.id_map = {}
+        else
+            local entries, id_map = self:build_entries(res)
+            self.items = entries
+            self.id_map = id_map
+        end
         self:show_entries(cb, opts)
     end)
 end
@@ -292,6 +320,17 @@ local FZF_HEADER = table.concat({
     "ctrl-x:scope",
     "ctrl-r:refresh",
 }, "  ")
+
+local JUMP_FZF_HEADER = table.concat({
+    "enter:jump",
+    "ctrl-x:local/global",
+    "ctrl-r:refresh",
+    "esc:cancel",
+}, "  ")
+
+local function scope_label_local(self)
+    return self.scope == "global" and "Global" or "Local"
+end
 
 function Session:_show_fzf(cb, opts)
     local ok, fzf = pcall(require, "fzf-lua")
@@ -327,7 +366,10 @@ function Session:_show_fzf(cb, opts)
         return q
     end
 
-    self:_forget_window()
+    self:_close_picker_window()
+    if type(fzf.close) == "function" then
+        pcall(fzf.close)
+    end
     self.close_fn = function()
         local fwin, fbuf = self._fzf_win, self._fzf_buf
         local closed_by_winobj = false
@@ -346,12 +388,19 @@ function Session:_show_fzf(cb, opts)
     end
 
     local user_on_create = self.opts.winopts and self.opts.winopts.on_create
+    local eff_scope = self.effective_scope or self.scope
+    local win_title = self.mode == "jump"
+        and string.format(" MuxGrove Jump (%s) ", scope_label_local(self))
+        or string.format(" MuxGrove (%s) ", eff_scope)
     local winopts = vim.tbl_deep_extend("force", {
-        title = string.format(" MuxGrove (%s) ", self.scope),
+        title = win_title,
         title_pos = "center",
         width = 0.85,
         height = 0.8,
+        row = 0.5,
+        col = 0.5,
         border = "rounded",
+        preview = { hidden = true },
     }, self.opts.winopts or {})
     winopts.on_create = function(ev)
         self._fzf_win = ev and ev.winid or nil
@@ -450,19 +499,19 @@ function Session:_show_fzf(cb, opts)
             })
         end,
         ["ctrl-x"] = {
-            reuse = true,
             header = "toggle scope",
             fn = function(_, fzf_opts)
                 query_of(fzf_opts)
                 self.scope = (self.scope == "global") and "project" or "global"
+                self:_close_picker_window()
                 self:refresh({ query = self.query })
             end,
         },
         ["ctrl-r"] = {
-            reuse = true,
             header = "refresh",
             fn = function(_, fzf_opts)
                 query_of(fzf_opts)
+                self:_close_picker_window()
                 self:refresh({ query = self.query })
             end,
         },
@@ -496,14 +545,28 @@ function Session:_show_fzf(cb, opts)
     }, self.opts.fzf_opts or {})
 
     local header_text = FZF_HEADER
+    local prompt_text = string.format("MuxGrove (%s)> ", self.scope)
+    local fzf_actions = actions
+    if self.mode == "jump" then
+        header_text = JUMP_FZF_HEADER
+        if #entries == 0 then
+            header_text = header_text .. string.format("\nno open environments in %s scope — Ctrl-X to switch scope, or open from List first", scope_label_local(self))
+        end
+        prompt_text = string.format("MuxGrove Jump [%s]> ", scope_label_local(self))
+        fzf_actions = {
+            default = open_fg,
+            ["ctrl-x"] = actions["ctrl-x"],
+            ["ctrl-r"] = actions["ctrl-r"],
+        }
+    end
     if opts and opts.header_extra and opts.header_extra ~= "" then
         local extra = tostring(opts.header_extra):gsub("[\r\n]+", " ")
         local maxw = math.max(24, (vim.o.columns or 80) - 12)
         if vim.fn.strdisplaywidth(extra) > maxw then extra = fit_col(extra, maxw) end
-        header_text = FZF_HEADER .. "\n" .. extra
+        header_text = header_text .. "\n" .. extra
     end
     local fopts = {
-        prompt = string.format("MuxGrove (%s)> ", self.scope),
+        prompt = prompt_text,
         no_hide = true,
         no_resume = true,
         query = self.query or "",
@@ -511,7 +574,7 @@ function Session:_show_fzf(cb, opts)
         winopts = winopts,
         keymap = keymap,
         fzf_opts = fzf_opts,
-        actions = actions,
+        actions = fzf_actions,
     }
     local ret = fzf.fzf_exec(lines, fopts)
     self.fzf_handle = ret
@@ -523,7 +586,13 @@ function Session:show_entries(cb, opts)
     opts = opts or {}
     if self.closed then return end
     local entries = self.items
-    local title = string.format("MuxGrove (%s) — select or choose an action", self.scope)
+    local title = string.format("MuxGrove (%s) — select or choose an action", self.effective_scope or self.scope)
+    if self.mode == "jump" then
+        title = string.format("MuxGrove Jump (%s) — jump to open worktree", scope_label_local(self))
+        if #entries == 0 then
+            title = title .. string.format(" [none running in %s; switch scope or open from List]", scope_label_local(self))
+        end
+    end
 
     if self.adapter == "snacks" then
         local ok, snacks_p = pcall(require, "snacks.picker")
@@ -603,12 +672,44 @@ function Session:on_choice(choice)
         self:run_action(choice._action)
         return
     end
+    if self.mode == "jump" then
+        self:jump_item(choice)
+        return
+    end
     if not choice.workspace_id then
         return
     end
     local id = choice.workspace_id
     local item = self.id_map[id] or choice
+    if self.mode == "jump" then
+        self:jump_item(item)
+        return
+    end
     self:open_item(item, false)
+end
+
+---Jump to an already-open tmux window (or legacy workspace item) via focus only; never opens or creates one.
+function Session:jump_item(item, o)
+    o = o or {}
+    if not item or (not item.window_id and not item.workspace_id) then return end
+    self:close()
+    local focus_opts = { socket = self.opts.socket, client = self.opts.client }
+    if item.window_id then
+        focus_opts.window_id = item.window_id
+        focus_opts.pane_id = item.pane_id
+    else
+        focus_opts.workspace_id = item.workspace_id
+    end
+    local focus_fn = (self.api and self.api.focus) or client.focus
+    focus_fn(focus_opts, function(err, res)
+        if err then
+            self.notify("jump failed: " .. (err.message or tostring(err)), vim.log.levels.ERROR)
+            if o.on_done then o.on_done(err) end
+            return
+        end
+        if o.on_done then o.on_done(nil, res) end
+        if self.on_done then self.on_done(res) end
+    end)
 end
 
 function Session:open_item(item, background, o)

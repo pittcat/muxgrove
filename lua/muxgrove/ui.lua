@@ -28,7 +28,7 @@ end
 
 local function clean_prompt(prompt, fallback)
     local p = prompt or fallback or "Select"
-    p = p:gsub("%s+$", "")
+    p = p:gsub("[\r\n]+", " "):gsub("%s+$", "")
     if not p:match(">$") then
         p = (p:gsub(":$", "")) .. "> "
     end
