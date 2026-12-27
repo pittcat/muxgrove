@@ -254,8 +254,22 @@ bind-key g display-popup -E -d "#{pane_current_path}" -w 90% -h 85% \
 ## Templates and trust
 
 Built-in templates live in [`templates/`](templates/): `minimal`, `claude`, `codex`,
-`multi-agent`. Named templates replace whole entries across config layers
+`multi-agent`, `omp`. Named templates replace whole entries across config layers
 (builtin < user TOML < project `.muxgrove.toml` < explicit `--config`/`--template`).
+`multi-agent` is a **single-window 3-pane layout** (`nvim` left, `claude` top-right,
+`codex` bottom-right) so it works identically under `window` and `session` placement.
+In `placement = "window"`, if a custom template defines extra `[[windows]]` groups,
+MuxGrove still applies only the first window group but now returns an explicit
+warning (`result.warnings` and envelope `warnings`, surfaced by the Neovim picker)
+naming the skipped windows instead of silently dropping them.
+
+`provider = "omp"` is supported alongside `claude` and `codex` for template panes and
+agent targeting (`muxgrove agent launch --provider omp` or `--task-role <role>` with
+`--omp-bin <path>` override; launches `omp "<task>"`, resume uses `omp --resume=<id>`).
+The `omp` binary is probed by `doctor` and `agent capabilities`. `omp` has no
+`hook-config` snippet (it uses TS extension hooks rather than Claude/Codex settings
+hooks), so its hook events and exact conversation-ID tracking are not auto-installed.
+
 See [doc/muxgrove.txt](doc/muxgrove.txt) for the full TOML schema and flags.
 
 Project `.muxgrove.toml` configs (including hooks and file copies) are untrusted by

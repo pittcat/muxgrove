@@ -63,13 +63,19 @@ func buildResumeCommand(provider, mode, convID, binOverride string) ([]string, e
 			return p.NewCommand(binOverride), nil
 		}
 		return p.ResumeCommand(convID, binOverride)
+	case "omp":
+		p := OMPProvider{}
+		if mode == "new" {
+			return p.NewCommand(binOverride), nil
+		}
+		return p.ResumeCommand(convID, binOverride)
 	}
 	return nil, fmt.Errorf("unsupported provider %q", provider)
 }
 
 func binaryNameForProvider(prov string) string {
-	if prov == "codex" {
-		return "codex"
+	if prov == "codex" || prov == "omp" {
+		return prov
 	}
 	return "claude"
 }
@@ -124,7 +130,7 @@ func ListResumeOptions(ctx context.Context, st *store.Store, tc *tmux.Client, ws
 			continue
 		}
 		prov := providerHint[p.Role]
-		if prov == "claude" || prov == "codex" || strings.Contains(p.Role, "claude") || strings.Contains(p.Role, "codex") {
+		if prov == "claude" || prov == "codex" || prov == "omp" || strings.Contains(p.Role, "claude") || strings.Contains(p.Role, "codex") || p.Role == "omp" {
 			roleSet[p.Role] = true
 			orderedRoles = append(orderedRoles, p.Role)
 		}

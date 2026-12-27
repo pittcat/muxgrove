@@ -36,11 +36,11 @@ _muxgrove() {
             return 0
             ;;
         --template)
-            COMPREPLY=( $(compgen -W "minimal claude codex multi-agent" -- "$cur") )
+            COMPREPLY=( $(compgen -W "minimal claude codex multi-agent omp" -- "$cur") )
             return 0
             ;;
         --provider)
-            COMPREPLY=( $(compgen -W "claude codex" -- "$cur") )
+            COMPREPLY=( $(compgen -W "claude codex omp" -- "$cur") )
             return 0
             ;;
         --placement)

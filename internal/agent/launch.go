@@ -73,8 +73,10 @@ func providerImpl(name string) (interface {
 		return ClaudeProvider{}, nil
 	case "codex":
 		return CodexProvider{}, nil
+	case "omp":
+		return OMPProvider{}, nil
 	}
-	return nil, fmt.Errorf("unsupported provider %q (supported: claude, codex)", name)
+	return nil, fmt.Errorf("unsupported provider %q (supported: claude, codex, omp)", name)
 }
 
 func inferProvider(pane tmux.PaneInfo) string {
@@ -85,6 +87,9 @@ func inferProvider(pane tmux.PaneInfo) string {
 		if strings.Contains(pane.Role, "codex") {
 			return "codex"
 		}
+		if pane.Role == "omp" || strings.HasPrefix(pane.Role, "omp-") {
+			return "omp"
+		}
 	}
 	cmd := strings.TrimSpace(pane.Command)
 	if strings.Contains(cmd, "claude") {
@@ -92,6 +97,9 @@ func inferProvider(pane tmux.PaneInfo) string {
 	}
 	if strings.Contains(cmd, "codex") {
 		return "codex"
+	}
+	if cmd == "omp" || strings.HasSuffix(cmd, "/omp") {
+		return "omp"
 	}
 	return ""
 }
@@ -209,7 +217,7 @@ func DeliverTask(ctx context.Context, st *store.Store, cctx *cli.Context, req Ta
 		if prov == "" {
 			prov = inferProvider(p)
 		}
-		if prov != "claude" && prov != "codex" {
+		if prov != "claude" && prov != "codex" && prov != "omp" {
 			continue
 		}
 		if req.Provider != "" && prov != req.Provider {

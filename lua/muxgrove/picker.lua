@@ -116,7 +116,7 @@ local function colored_display(e)
     return string.format("%s %s  %s", colored_tag, target, path)
 end
 
-local BUILTIN_TEMPLATES = { "minimal", "claude", "codex", "multi-agent" }
+local BUILTIN_TEMPLATES = { "minimal", "claude", "codex", "multi-agent", "omp" }
 
 local function scan_toml_template_names(path, out, seen)
     local ok, f = pcall(io.open, path, "r")
@@ -718,7 +718,10 @@ function Session:open_item(item, background, o)
     local params = { workspace_id = item.workspace_id, background = background }
     if o.template and o.template ~= "" then params.template = o.template end
     if o.task and o.task ~= "" then params.task = o.task end
-    self.api.open(params, function(err, res)
+    self.api.open(params, function(err, res, meta)
+        if not err and type(meta) == "table" and type(meta.warnings) == "table" and #meta.warnings > 0 then
+            self.notify(table.concat(meta.warnings, "; "), vim.log.levels.WARN)
+        end
         if err then
             if err.code == "trust_required" and err.result then
                 self:offer_trust(item, err, background, o)

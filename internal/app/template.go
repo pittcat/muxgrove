@@ -111,10 +111,7 @@ func handleTemplateCmd(ctx context.Context, inv *Invocation) (any, []string, err
 	switch sub {
 	case "list":
 		// Resolve builtin templates and any project config.
-		var names []string
-		for _, b := range []string{"minimal", "claude", "codex", "multi-agent"} {
-			names = append(names, b)
-		}
+		names := template.BuiltinNames()
 		return map[string]any{"templates": names, "user_config": filepath.Join(userConfigDir(inv.Ctx), "config.toml")}, nil, nil
 
 	case "preview":

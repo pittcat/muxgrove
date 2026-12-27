@@ -67,6 +67,7 @@ func RunDoctor(ctx context.Context, cctx *cli.Context) (DoctorReport, []string) 
 	rep.Capabilities["nvim"] = probeVersion(ctx, "nvim", "--version")
 	rep.Capabilities["claude"] = probeVersion(ctx, "claude", "--version")
 	rep.Capabilities["codex"] = probeVersion(ctx, "codex", "--version")
+	rep.Capabilities["omp"] = probeVersion(ctx, "omp", "--version")
 
 	tc := tmux.NewClient(cctx.Socket, cctx.Env)
 	tc.Socket = cctx.Socket

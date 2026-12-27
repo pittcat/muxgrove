@@ -17,7 +17,7 @@ internal/
   template/                 TOML 模板解析、整份覆盖、路径校验与分阶段初始化
   agent/                    Claude/Codex 能力、任务投递与防重放、Hook 白名单事件与精确恢复
   tui/                      Bubble Tea 模型与视图（TUI/Popup 共用，直接调用 app 层）
-templates/                  内置 minimal / claude / codex / multi-agent TOML 与 embed FS
+templates/                  内置 minimal / claude / codex / multi-agent / omp TOML 与 embed FS
 lua/muxgrove/               Neovim 客户端（client/init/ui/picker/health/files/status）
 plugin/muxgrove.lua         仅注册新命令；不加载旧插件、不执行外部命令（`M.setup` 的 `auto_register` 默认 true，在 `VimEnter` 后异步执行 `project add` 做 git 校验并幂等入库，非 git 静默跳过，仅写 DB 不动 tmux）
 integrations/               tmux popup 配置与 agent hooks 接入说明

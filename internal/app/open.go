@@ -45,6 +45,7 @@ type OpenResult struct {
 	Socket        string                `json:"socket"`
 	Focus         FocusResult           `json:"focus"`
 	AttachCommand []string              `json:"attach_command,omitempty"`
+	Warnings      []string              `json:"warnings,omitempty"`
 }
 
 // sanitizeSessionName builds a readable session name; tmux session IDs are used for targeting.
@@ -507,6 +508,9 @@ func handleOpen(ctx context.Context, inv *Invocation) (any, []string, error) {
 			return ae.Result, nil, err
 		}
 		return res, nil, err
+	}
+	if res != nil {
+		return res, res.Warnings, nil
 	}
 	return res, nil, nil
 }

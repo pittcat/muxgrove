@@ -239,7 +239,7 @@ func handleAgentStatusLike(ctx context.Context, inv *Invocation, waitingOnly boo
 			if sockReachable[sock] {
 				for _, p := range sockPanes[sock] {
 					prov := pRoleProviderFromPane(roleMetaForWS(ctx, st, inv, ws, roleMetaCache), &p)
-					if (prov == "claude" || prov == "codex") && (b == nil || b.SessionID == "" || p.SessionID == b.SessionID) {
+					if (prov == "claude" || prov == "codex" || prov == "omp") && (b == nil || b.SessionID == "" || p.SessionID == b.SessionID) {
 						roleSet[p.Role] = true
 						roleProv[p.Role] = prov
 					}
@@ -263,6 +263,8 @@ func handleAgentStatusLike(ctx context.Context, inv *Invocation, waitingOnly boo
 					prov = "claude"
 					if strings.Contains(role, "codex") {
 						prov = "codex"
+					} else if role == "omp" {
+						prov = "omp"
 					}
 				}
 				item := AgentStatusItem{
@@ -289,7 +291,7 @@ func handleAgentStatusLike(ctx context.Context, inv *Invocation, waitingOnly boo
 				}
 				item.ProcessAlive = paneAlive
 				var conv *store.Conversation
-				for _, pr := range []string{prov, "claude", "codex"} {
+				for _, pr := range []string{prov, "claude", "codex", "omp"} {
 					if c := convByKey[ws.WorkspaceID+"\x00"+sock+"\x00"+pr+"\x00"+role]; c != nil {
 						conv = c
 						item.ConversationID = c.ConversationID
@@ -334,6 +336,9 @@ func pRoleProviderFromPane(meta map[string]string, p *tmux.PaneInfo) string {
 		}
 		if strings.Contains(p.Role, "codex") {
 			return "codex"
+		}
+		if p.Role == "omp" || strings.HasPrefix(p.Role, "omp-") {
+			return "omp"
 		}
 	}
 	return ""

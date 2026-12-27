@@ -250,4 +250,34 @@ describe("Window-based Local/Global jump, scope separation and auto-register", f
         ui.resolve_adapter = old_resolve
         if not ok then error(err) end
     end)
+
+    it("open_item surfaces backend meta.warnings and template list includes omp", function()
+        local notes = {}
+        local s = picker._Session.new({
+            adapter = "builtin",
+            api = {
+                open = function(_, cb) cb(nil, { focus = { status = "ok" } }, { warnings = { 'window placement applies only first template window "dev"; skipped template windows: agents' } }) end,
+            },
+            notify = function(msg, level) table.insert(notes, { msg = msg, level = level }) end,
+        })
+        s:open_item({ workspace_id = "w1", path = "/tmp/w1" }, true, {})
+        assert.is_true(#notes >= 1)
+        assert.truthy(notes[1].msg:find("skipped template windows: agents", 1, true))
+
+        local seen_labels = {}
+        picker.prompt_create({
+            adapter = "builtin",
+            interactive = true,
+            ui_input = function(opts, cb)
+                if opts.prompt:find("New branch", 1, true) then cb("feat/omp") else cb("") end
+            end,
+            ui_select = function(items, _, cb)
+                for _, it in ipairs(items) do table.insert(seen_labels, it.label) end
+                cb(nil)
+            end,
+        }, function() end)
+        local found = false
+        for _, l in ipairs(seen_labels) do if l == "omp" then found = true end end
+        assert.is_true(found)
+    end)
 end)

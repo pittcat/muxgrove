@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -250,6 +251,28 @@ func createWindowInProjectSession(ctx context.Context, cctx *cli.Context, tc *tm
 	return runProvisionAndWindowLayout(ctx, cctx, tc, st, ws, tmplRes, winID, basePane, res)
 }
 
+func windowPlacementSkippedWindows(tmplRes *template.Resolved) (string, []string) {
+	if tmplRes == nil || len(tmplRes.Panes) == 0 || len(tmplRes.Windows) <= 1 {
+		return "", nil
+	}
+	firstIdx := tmplRes.Panes[0].WindowIndex
+	used := map[int]bool{firstIdx: true}
+	for _, p := range tmplRes.Panes {
+		used[p.WindowIndex] = true
+	}
+	var skipped []string
+	for i, name := range tmplRes.Windows {
+		if i != firstIdx && used[i] {
+			skipped = append(skipped, name)
+		}
+	}
+	firstName := ""
+	if firstIdx >= 0 && firstIdx < len(tmplRes.Windows) {
+		firstName = tmplRes.Windows[firstIdx]
+	}
+	return firstName, skipped
+}
+
 func runProvisionAndWindowLayout(ctx context.Context, cctx *cli.Context, tc *tmux.Client, st *store.Store, ws *store.Workspace, tmplRes *template.Resolved, windowID, basePaneID string, res *OpenResult) error {
 	if !ws.Provisioned {
 		if _, perr := template.Provision(ctx, st, ws.WorkspaceID, tmplRes, ws.Path, cctx.Env); perr != nil {
@@ -263,6 +286,9 @@ func runProvisionAndWindowLayout(ctx context.Context, cctx *cli.Context, tc *tmu
 	}
 	if ws.Template != tmplRes.Name {
 		_ = st.SetWorkspaceTemplate(ctx, ws.WorkspaceID, tmplRes.Name)
+	}
+	if firstWin, skipped := windowPlacementSkippedWindows(tmplRes); len(skipped) > 0 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("window placement applies only first template window %q; skipped template windows: %s", firstWin, strings.Join(skipped, ", ")))
 	}
 	panes, lerr := tmux.ApplyWindowLayout(ctx, tc, windowID, tmplRes, basePaneID)
 	res.Panes = panes

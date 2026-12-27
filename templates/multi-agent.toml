@@ -8,12 +8,14 @@ role = "editor"
 command = ["nvim"]
 focus = true
 
-[[windows]]
-name = "agents"
-
 [[windows.panes]]
 role = "claude"
 provider = "claude"
+
+[windows.panes.split]
+target = "editor"
+direction = "right"
+size = 45
 
 [[windows.panes]]
 role = "codex"
@@ -21,5 +23,5 @@ provider = "codex"
 
 [windows.panes.split]
 target = "claude"
-direction = "right"
+direction = "down"
 size = 50

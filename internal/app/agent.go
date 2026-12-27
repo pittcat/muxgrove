@@ -152,9 +152,11 @@ func handleAgentCmd(ctx context.Context, inv *Invocation) (any, []string, error)
 	case "capabilities":
 		cl := agent.ClaudeProvider{}.Capabilities()
 		cx := agent.CodexProvider{}.Capabilities()
+		om := agent.OMPProvider{}.Capabilities()
 		cl.BinaryAvailable = lookPathInEnv("claude", inv.Ctx.EnvValue("PATH")) != ""
 		cx.BinaryAvailable = lookPathInEnv("codex", inv.Ctx.EnvValue("PATH")) != ""
-		return map[string]any{"claude": cl, "codex": cx}, nil, nil
+		om.BinaryAvailable = lookPathInEnv("omp", inv.Ctx.EnvValue("PATH")) != ""
+		return map[string]any{"claude": cl, "codex": cx, "omp": om}, nil, nil
 
 	case "launch", "send":
 		req := agent.TaskRequest{Mode: "launch"}
@@ -232,6 +234,12 @@ func handleAgentCmd(ctx context.Context, inv *Invocation) (any, []string, error)
 					return nil, nil, err
 				}
 				bins["codex"] = v
+			case "--omp-bin":
+				v, err := next()
+				if err != nil {
+					return nil, nil, err
+				}
+				bins["omp"] = v
 			default:
 				if strings.HasPrefix(a, "--") {
 					return nil, nil, cli.NewError(cli.CodeInvalidInput, "unknown agent flag "+a, cli.ExitInvalid)
@@ -269,6 +277,11 @@ func handleAgentCmd(ctx context.Context, inv *Invocation) (any, []string, error)
 				bins["codex"] = full
 			}
 		}
+		if bins["omp"] == "" {
+			if full := lookPathInEnv("omp", inv.Ctx.EnvValue("PATH")); full != "" {
+				bins["omp"] = full
+			}
+		}
 		req.BinOverrides = bins
 
 		st, err := inv.Service.OpenStore(inv.Ctx)
@@ -296,7 +309,7 @@ func templateRolesAndProviders(ctx context.Context, st *store.Store, ws *store.W
 				if rp.Provider != "" {
 					hints[rp.Role] = rp.Provider
 					roles = append(roles, rp.Role)
-				} else if strings.Contains(rp.Role, "claude") || strings.Contains(rp.Role, "codex") {
+				} else if strings.Contains(rp.Role, "claude") || strings.Contains(rp.Role, "codex") || rp.Role == "omp" {
 					roles = append(roles, rp.Role)
 				}
 			}

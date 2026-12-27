@@ -92,6 +92,11 @@ function M.check()
         else
             vim.health.info("codex binary not found (only needed for Codex tasks)")
         end
+        if caps.omp and caps.omp.available then
+            vim.health.ok("omp binary found")
+        else
+            vim.health.info("omp binary not found (only needed for OMP tasks)")
+        end
     end
 end
 

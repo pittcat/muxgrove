@@ -34,7 +34,7 @@ Placement has two modes (`--placement` global flag / `placement` setup option):
   windows in the same `WT-` session. Window options `@muxgrove_window_workspace` /
   `@muxgrove_window_generation` / `@muxgrove_window_path` and pane roles tag the
   worktree; layouts apply only the template's first window group inside that
-  window.
+  window, and any skipped extra template windows are reported in `warnings`.
   Lifecycle for tagged windows: `stop` kills only that window (`kill-window`) after
   two-step confirmation and tag/generation verification; `remove` is blocked while
   any window or session environment is running unless `--close-windows` is given
@@ -273,7 +273,12 @@ Subcommands:
 ==============================================================================
 6. Templates and trust                                         *muxgrove-templates*
 
-Built-in templates: `minimal`, `claude`, `codex`, `multi-agent`.
+Built-in templates: `minimal`, `claude`, `codex`, `multi-agent`, `omp`.
+`multi-agent` is a single-window 3-pane layout (editor `nvim` on the left, `claude`
+top-right via split right size 45, `codex` bottom-right via split down target
+`claude` size 50) and renders identically in `window` and `session` placement.
+`provider` in template panes accepts `claude`, `codex`, or `omp`. The `omp` builtin
+template opens `nvim` + an `omp` pane (`provider = "omp"`).
 TOML priority: builtin < user (`$XDG_CONFIG_HOME/muxgrove/config.toml`) < project
 (`.muxgrove.toml` in worktree or main root) < explicit (`--config` / `--template`).
 Named templates replace the whole template entry (`[templates.<name>]`).
@@ -326,6 +331,15 @@ Per-socket conversation IDs are recorded independently. Process alive -> reuse
 process (no restart). Offline + exact ID -> `exact_resume` offered; missing ID ->
 only `new` offered; MuxGrove never falls back silently to `--continue` and never
 re-sends previous task text on resume.
+
+Agent launch provider/binary overrides:
+  `muxgrove agent launch --workspace <id> [--task-role <role> | --provider <name>]
+      --task "<text>" [--claude-bin <path> | --codex-bin <path> | --omp-bin <path>]`
+Supported agent providers: `claude`, `codex`, `omp`. `omp` launch passes the task
+as one positional argv element (`omp <task>`); `omp` exact resume uses
+`omp --resume=<conversation-id>`. `doctor` and `agent capabilities` probe `omp`.
+`omp` uses TS extension hooks rather than settings.json hooks, so `agent hook-config`
+remains `claude`/`codex` only and does not auto-install `omp` hook event collection.
 
 ==============================================================================
 8. Tmux popup                                                       *muxgrove-popup*

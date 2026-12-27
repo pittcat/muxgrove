@@ -179,6 +179,9 @@ func handleCreate(ctx context.Context, inv *Invocation) (any, []string, error) {
 	if runErr != nil {
 		return res, nil, runErr
 	}
+	if res != nil && res.Open != nil {
+		return res, res.Open.Warnings, nil
+	}
 	return res, nil, nil
 }
 

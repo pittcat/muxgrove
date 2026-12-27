@@ -183,9 +183,13 @@ bind-key g display-popup -E -d "#{pane_current_path}" -w 90% -h 85% \
 
 ## 模板与信任授权
 
-内置模板：`minimal`、`claude`、`codex`、`multi-agent`（见 [`templates/`](templates/)）。
+内置模板：`minimal`、`claude`、`codex`、`multi-agent`、`omp`（见 [`templates/`](templates/)）。
 优先级：内置 < 用户 TOML（`$XDG_CONFIG_HOME/muxgrove/config.toml`）< 项目 `.muxgrove.toml` < 显式选择；
-命名模板整份覆盖。完整字段说明见 [doc/muxgrove.txt](doc/muxgrove.txt)。
+命名模板整份覆盖。`multi-agent` 为**单 window 三 pane**（左侧 `nvim`、右上 `claude`、右下 `codex`），在 `window` 与 `session` placement 下效果一致；在 `placement = "window"` 下若自定义模板写了多个 `[[windows]]`，仍只应用第一个 window 组，但会返回明确 `warnings`（CLI 信封 `warnings` 与 `result.warnings`，Neovim picker 也会提示）列出被跳过的 window 名，不再静默丢弃。
+
+模板 pane 支持 `provider = "omp"`（与 `claude`、`codex` 并列），也可用 `--provider omp` 或 `--task-role` 指定 `omp` 窗格，`agent launch` 支持 `--omp-bin <path>` 覆盖二进制（启动参数 `omp "<task>"`，恢复参数 `omp --resume=<id>`）；`doctor` 与 `agent capabilities` 会探测 `omp` 二进制。注意 `omp` 走 TS 扩展 hook 而非 Claude/Codex 的 settings hooks，因此 `hook-config` 暂不提供 `omp` 片段，不会自动安装它的 hook 事件与精确会话 ID 采集。
+
+完整字段说明见 [doc/muxgrove.txt](doc/muxgrove.txt)。
 
 项目 `.muxgrove.toml` 默认不可信。预览纯解析无副作用，确认内容后再按摘要授权；文件变更后需重新授权：
 

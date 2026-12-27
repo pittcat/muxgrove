@@ -103,9 +103,13 @@ type ResolveOptions struct {
 	TrustedDigest  string // stored trusted digest for project config
 }
 
+func BuiltinNames() []string {
+	return []string{"minimal", "claude", "codex", "multi-agent", "omp"}
+}
+
 func builtinTemplates() (map[string]Template, error) {
 	out := map[string]Template{}
-	for _, name := range []string{"minimal", "claude", "codex", "multi-agent"} {
+	for _, name := range BuiltinNames() {
 		b, err := templates.FS.ReadFile(name + ".toml")
 		if err != nil {
 			return nil, err
@@ -398,8 +402,8 @@ func validateAndBuild(t Template, source, cfgPath, cfgDigest, projDigest string,
 					}
 				}
 			}
-			if p.Provider != "" && p.Provider != "claude" && p.Provider != "codex" {
-				return nil, fmt.Errorf("unsupported provider %q for role %q (supported: claude, codex)", p.Provider, p.Role)
+			if p.Provider != "" && p.Provider != "claude" && p.Provider != "codex" && p.Provider != "omp" {
+				return nil, fmt.Errorf("unsupported provider %q for role %q (supported: claude, codex, omp)", p.Provider, p.Role)
 			}
 			if p.Focus {
 				focusCount++

@@ -8,7 +8,7 @@ import (
 )
 
 func TestBuiltinTemplatesValid(t *testing.T) {
-	for _, name := range []string{"minimal", "claude", "codex", "multi-agent"} {
+	for _, name := range []string{"minimal", "claude", "codex", "multi-agent", "omp"} {
 		r, err := Resolve(name, ResolveOptions{WorktreePath: t.TempDir()})
 		if err != nil {
 			t.Fatalf("builtin %s invalid: %v", name, err)
@@ -167,5 +167,54 @@ command = ["sleep", "600"]
 	r3, err := Resolve("projflow", ResolveOptions{WorktreePath: root, ConfigDir: cfgDir, TrustedDigest: r1.ProjectDigest})
 	if err != nil || r3.Trusted {
 		t.Fatalf("changed project config must require re-trust: %v %+v", err, r3)
+	}
+}
+
+func TestMultiAgentAndOMPBuiltinLayouts(t *testing.T) {
+	r, err := Resolve("multi-agent", ResolveOptions{WorktreePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Windows) != 1 || len(r.Panes) != 3 {
+		t.Fatalf("multi-agent should be single-window 3-pane, got windows=%v panes=%d", r.Windows, len(r.Panes))
+	}
+	byRole := map[string]ResolvedPane{}
+	for _, p := range r.Panes {
+		if p.WindowIndex != 0 {
+			t.Fatalf("pane %s leaked into window index %d", p.Role, p.WindowIndex)
+		}
+		byRole[p.Role] = p
+	}
+	ed, okE := byRole["editor"]
+	cl, okC := byRole["claude"]
+	cx, okX := byRole["codex"]
+	if !okE || !okC || !okX || ed.Provider != "" || cl.Provider != "claude" || cx.Provider != "codex" {
+		t.Fatalf("unexpected multi-agent panes: %+v", byRole)
+	}
+	if r.FocusRole != "editor" || !ed.Focus {
+		t.Fatalf("editor should be focused role: %+v", r.FocusRole)
+	}
+	if cl.SplitTarget != "editor" || cl.Direction != "right" || cl.Size != 45 {
+		t.Fatalf("claude split spec wrong: %+v", cl)
+	}
+	if cx.SplitTarget != "claude" || cx.Direction != "down" || cx.Size != 50 {
+		t.Fatalf("codex split spec wrong: %+v", cx)
+	}
+
+	om, err := Resolve("omp", ResolveOptions{WorktreePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(om.Windows) != 1 || len(om.Panes) != 2 || om.Panes[1].Provider != "omp" || om.Panes[1].Role != "omp" || om.Panes[1].SplitTarget != "editor" {
+		t.Fatalf("omp builtin layout wrong: %+v", om)
+	}
+	found := false
+	for _, n := range BuiltinNames() {
+		if n == "omp" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("BuiltinNames missing omp: %v", BuiltinNames())
 	}
 }
